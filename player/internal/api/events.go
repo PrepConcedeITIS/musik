@@ -53,7 +53,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			"session_id": sess.ID,
 			"maturity":   s.Play.Maturity(),
 			"next":       next,
-			"queue":      sess.Queue,
+			"queue":      sess.Upcoming(),
 			"mode":       sess.Mode,
 			"next_id":    res.NextID,
 			"ended":      res.Ended,
@@ -76,19 +76,19 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		if res.Ignored {
 			writeJSON(w, map[string]any{
 				"ok": true, "ignored": true, "reason": res.IgnoreReason,
-				"session_id": sess.ID, "current": sess.Current, "queue": sess.Queue,
+				"session_id": sess.ID, "current": sess.Current, "queue": sess.Upcoming(),
 				"maturity": s.Play.Maturity(), "rating": res.Rating,
 			})
 			return
 		}
 		writeJSON(w, map[string]any{
 			"ok": true, "ignored": false, "rating": res.Rating, "flipped": res.Flipped,
-			"session_id": sess.ID, "current": sess.Current, "queue": sess.Queue,
+			"session_id": sess.ID, "current": sess.Current, "queue": sess.Upcoming(),
 			"maturity": s.Play.Maturity(),
 		})
 		return
 	}
 	writeJSON(w, map[string]any{
-		"ok": true, "session_id": sess.ID, "current": sess.Current, "queue": sess.Queue, "maturity": s.Play.Maturity(),
+		"ok": true, "session_id": sess.ID, "current": sess.Current, "queue": sess.Upcoming(), "maturity": s.Play.Maturity(),
 	})
 }

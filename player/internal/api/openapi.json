@@ -2164,6 +2164,70 @@
         }
       }
     },
+    "/api/session/queue": {
+      "post": {
+        "summary": "Add tracks, an album, or a playlist to the listening queue",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session_id": {"type": "string"},
+                  "track_id": {"type": "integer"},
+                  "track_ids": {"type": "array", "items": {"type": "integer"}},
+                  "artist": {"type": "string"},
+                  "album": {"type": "string"},
+                  "playlist_id": {"type": "integer"},
+                  "position": {
+                    "type": "string",
+                    "enum": ["next", "end"],
+                    "description": "next = right after the current track; end = append to the queue (default)"
+                  },
+                  "name": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated session with the new queue"
+          },
+          "400": {
+            "description": "Bad json / position / empty request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown session, playlist, or nothing found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No playable tracks to enqueue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/now": {
       "get": {
         "summary": "Current playback state",

@@ -266,11 +266,12 @@ func (s *Server) handlePlaylistFromQueue(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	sess.Lock()
-	ids := make([]int64, 0, len(sess.Queue)+1)
+	upcoming := sess.Upcoming()
+	ids := make([]int64, 0, len(upcoming)+1)
 	if sess.Current != 0 {
 		ids = append(ids, sess.Current)
 	}
-	for _, item := range sess.Queue {
+	for _, item := range upcoming {
 		ids = append(ids, item.TrackID)
 	}
 	sess.Unlock()

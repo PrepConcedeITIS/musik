@@ -143,27 +143,43 @@ func (e *Engine) Jump(sess *Session, index *int, trackID int64) error {
 		e.RebuildFixedQueue(sess)
 		return nil
 	}
-	if trackID == 0 && index != nil && *index >= 0 && *index < len(sess.Queue) {
-		trackID = sess.Queue[*index].TrackID
+	if upcoming := sess.Upcoming(); trackID == 0 && index != nil && *index >= 0 && *index < len(upcoming) {
+		trackID = upcoming[*index].TrackID
 	}
 	pos := -1
-	for i, item := range sess.Queue {
+	inManual := false
+	for i, item := range sess.Manual {
 		if item.TrackID == trackID {
 			pos = i
+			inManual = true
 			break
+		}
+	}
+	if pos < 0 {
+		for i, item := range sess.Queue {
+			if item.TrackID == trackID {
+				pos = i
+				break
+			}
 		}
 	}
 	if trackID == 0 || pos < 0 {
 		return ErrTrackNotInQueue
 	}
-	item := sess.Queue[pos]
+	var item queue.Item
+	if inManual {
+		item = sess.Manual[pos]
+		sess.Manual = append(append([]queue.Item(nil), sess.Manual[:pos]...), sess.Manual[pos+1:]...)
+	} else {
+		item = sess.Queue[pos]
+		sess.Queue = append([]queue.Item(nil), sess.Queue[pos+1:]...)
+	}
 	if item.TrackID != sess.Current {
 		e.rememberBack(sess)
 	}
 	sess.Prev = sess.Current
 	sess.Current = item.TrackID
 	sess.CurrentItem = item
-	sess.Queue = append([]queue.Item(nil), sess.Queue[pos+1:]...)
 	e.ExcludeTrack(sess, sess.Current)
 	if len(sess.Queue) < e.Cfg.QueueSize/2 {
 		e.RefreshQueue(sess, sess.Current, "jump")

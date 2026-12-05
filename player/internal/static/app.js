@@ -1730,6 +1730,24 @@ async function playFixed(body) {
   return data;
 }
 
+// queueRequest: add tracks/album/playlist to the listening queue of the
+// current session. position "next" plays them right after the current track,
+// "end" appends them after everything already queued.
+async function queueRequest(payload, position) {
+  if (!sessionId) return toast("Сначала включите трек");
+  try {
+    const data = await api("/api/session/queue", {
+      method: "POST",
+      body: JSON.stringify({ session_id: sessionId, position, ...payload }),
+    });
+    if (Array.isArray(data.tracks) && data.tracks.length) renderPlaylist(data.tracks, data.index);
+    else if (data.queue) renderQueue(data.queue);
+    toast(position === "next" ? "Заиграет следующим" : "Добавлено в конец очереди");
+  } catch (err) {
+    toast(err.message || String(err));
+  }
+}
+
 async function playMix(kind, cardEl, opts = {}) {
   if (cardEl) cardEl.classList.add("busy");
   try {
@@ -4188,6 +4206,8 @@ function renderTrackRows(ul, tracks, { listName = "" } = {}) {
         <button type="button" class="tiny" data-act="later">Потом</button>
         <button type="button" class="tiny" data-act="playlist">Плейлист</button>
         <button type="button" class="tiny" data-act="radio">Радио</button>
+        <button type="button" class="tiny" data-act="qnext" title="Сыграть сразу после текущего трека">Следующим</button>
+        <button type="button" class="tiny" data-act="qend" title="Добавить в конец очереди">В конец</button>
       </span>`;
     li.querySelector(".linkish").onclick = () =>
       playRow(t).catch((e) => toast(e.message || String(e)));
@@ -4213,6 +4233,10 @@ function renderTrackRows(ul, tracks, { listName = "" } = {}) {
             await pickPlaylistForTrack(t.id);
           } else if (act === "radio") {
             await startRadio(t.id);
+          } else if (act === "qnext") {
+            await queueRequest({ track_ids: [t.id] }, "next");
+          } else if (act === "qend") {
+            await queueRequest({ track_ids: [t.id] }, "end");
           }
         } catch (err) {
           toast(err.message || String(err));
@@ -6267,6 +6291,8 @@ async function loadPlaylists() {
       <div class="pl-meta">${p.track_count || 0} ${ruTracks(p.track_count || 0)} · ${playlistKindLabel(p)}</div>
       <div class="pl-card-actions">
         <button type="button" class="tiny" data-del-pl="${p.id}">убрать</button>
+        <button type="button" class="tiny" data-enq-pl="${p.id}" data-enq-pos="next" title="Сыграть плейлист сразу после текущего трека">следующим</button>
+        <button type="button" class="tiny" data-enq-pl="${p.id}" data-enq-pos="end" title="Добавить плейлист в конец очереди">в конец</button>
         <button type="button" class="pl-card-play" data-play-pl="${p.id}" title="Играть">играть</button>
       </div>
     </article>`
@@ -6274,7 +6300,7 @@ async function loadPlaylists() {
     .join("");
   host.querySelectorAll("[data-open-pl]").forEach((card) => {
     card.onclick = (e) => {
-      if (e.target.closest("[data-play-pl], [data-del-pl]")) return;
+      if (e.target.closest("[data-play-pl], [data-del-pl], [data-enq-pl]")) return;
       openPlaylist(Number(card.dataset.openPl)).catch((err) => toast(err.message || String(err)));
     };
   });
@@ -6287,6 +6313,12 @@ async function loadPlaylists() {
           setView("player");
         })
         .catch((err) => toast(err.message || String(err)));
+    };
+  });
+  host.querySelectorAll("[data-enq-pl]").forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      queueRequest({ playlist_id: Number(b.dataset.enqPl) }, b.dataset.enqPos);
     };
   });
   host.querySelectorAll("[data-del-pl]").forEach((b) => {
@@ -6502,6 +6534,8 @@ async function openPlaylist(id) {
       <div class="form-row" style="margin:0">
         <button type="button" class="btn primary" id="btn-pl-play-here">Играть</button>
         <button type="button" class="btn" id="btn-pl-radio">Радио отсюда</button>
+        <button type="button" class="btn" id="btn-pl-enq-next" title="Сыграть плейлист сразу после текущего трека">Следующим</button>
+        <button type="button" class="btn" id="btn-pl-enq-end" title="Добавить плейлист в конец очереди">В конец</button>
         ${canEdit ? `<button type="button" class="btn quiet" id="btn-pl-del">Убрать плейлист</button>` : ""}
       </div>
     </div>
@@ -6548,6 +6582,8 @@ async function openPlaylist(id) {
     applyPlayPayload(data);
     setView("player");
   };
+  $("btn-pl-enq-next").onclick = () => queueRequest({ playlist_id: id }, "next");
+  $("btn-pl-enq-end").onclick = () => queueRequest({ playlist_id: id }, "end");
   bindPlaylistTrackRows($("pl-now-list") || box, id);
   const addQ = $("pl-add-q");
   if (addQ) {
@@ -7967,6 +8003,12 @@ function wire() {
     const ids = tracksOfAlbum(libAlbum.artist, libAlbum.album).map((t) => t.id);
     if (ids.length) pickPlaylistForTracks(ids).catch((e) => toast(e.message || String(e)));
   };
+  document.querySelectorAll("[data-album-q]").forEach((btn) => {
+    btn.onclick = () => {
+      if (!libAlbum) return;
+      queueRequest({ artist: libAlbum.artist, album: libAlbum.album }, btn.dataset.albumQ);
+    };
+  });
   $("lib-sort").onchange = () => {
     libSort = $("lib-sort").value;
     renderLib($("lib-filter").value || "");

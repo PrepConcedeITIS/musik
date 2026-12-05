@@ -498,7 +498,12 @@ func (e *Engine) Advance(sess *Session) int64 {
 		sess.DailyIDs = nil
 		sess.Mode = "radio"
 	}
-	if len(sess.Queue) > 0 {
+	if len(sess.Manual) > 0 {
+		// The listening queue the user built by hand plays before the generated one.
+		sess.CurrentItem = sess.Manual[0]
+		nextID = sess.CurrentItem.TrackID
+		sess.Manual = sess.Manual[1:]
+	} else if len(sess.Queue) > 0 {
 		sess.CurrentItem = sess.Queue[0]
 		nextID = sess.CurrentItem.TrackID
 		sess.Queue = sess.Queue[1:]

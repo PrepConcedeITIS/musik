@@ -46,7 +46,7 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 		"mode":        sess.Mode,
 		"maturity":    s.Play.Maturity(),
 		"current":     s.sessionCurrentJSON(sess),
-		"queue":       sess.Queue,
+		"queue":       sess.Upcoming(),
 		"name":        sess.PlaylistName,
 		"kind":        sess.PlaylistKind,
 		"index":       sess.DailyPos,

@@ -93,7 +93,9 @@ type PlaySessionRow struct {
 	TasteStateJSON     string
 	ActiveContextsJSON string
 	TransitionProfile  string
-	UpdatedAt          string
+	// ManualQueueJSON holds the manually enqueued listening queue.
+	ManualQueueJSON string
+	UpdatedAt       string
 }
 
 func (s *Store) UpsertPlaySession(row PlaySessionRow) error {
@@ -102,8 +104,8 @@ INSERT INTO play_sessions(
   id, mode, current_id, queue_json, exclude_json, rated_json,
   daily_ids_json, daily_pos, playlist_name, playlist_kind, current_item_json,
   taste_state_schema_version, taste_state_json, active_contexts_json,
-  transition_profile, updated_at, profile_id
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)
+  transition_profile, manual_queue_json, updated_at, profile_id
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET
   mode=excluded.mode,
   current_id=excluded.current_id,
@@ -119,6 +121,7 @@ ON CONFLICT(id) DO UPDATE SET
   taste_state_json=excluded.taste_state_json,
   active_contexts_json=excluded.active_contexts_json,
   transition_profile=excluded.transition_profile,
+  manual_queue_json=excluded.manual_queue_json,
   updated_at=excluded.updated_at WHERE play_sessions.profile_id = excluded.profile_id`,
 		row.ID, row.Mode, row.CurrentID, nullStr(row.QueueJSON), nullStr(row.ExcludeJSON),
 		nullStr(row.RatedJSON), nullStr(row.DailyIDsJSON), row.DailyPos,
@@ -129,23 +132,24 @@ ON CONFLICT(id) DO UPDATE SET
 				return "smooth"
 			}
 			return row.TransitionProfile
-		}(), row.UpdatedAt, s.ProfileID)
+		}(),
+		nullStr(row.ManualQueueJSON), row.UpdatedAt, s.ProfileID)
 	return err
 }
 
 func (s *Store) LoadPlaySession(id string) (PlaySessionRow, bool, error) {
 	var row PlaySessionRow
 	var q, ex, rated, daily, currentItem, tasteState, contexts sql.NullString
-	var profile sql.NullString
+	var profile, manualQueue sql.NullString
 	err := s.DB.QueryRow(`
 SELECT id, mode, current_id, queue_json, exclude_json, rated_json,
        daily_ids_json, daily_pos, playlist_name, playlist_kind,
        current_item_json, taste_state_json, active_contexts_json,
-       transition_profile, updated_at
+       transition_profile, manual_queue_json, updated_at
 FROM play_sessions WHERE profile_id = ? AND id = ?`, s.ProfileID, id).Scan(
 		&row.ID, &row.Mode, &row.CurrentID, &q, &ex, &rated, &daily,
 		&row.DailyPos, &row.PlaylistName, &row.PlaylistKind, &currentItem,
-		&tasteState, &contexts, &profile, &row.UpdatedAt)
+		&tasteState, &contexts, &profile, &manualQueue, &row.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return PlaySessionRow{}, false, nil
 	}
@@ -175,6 +179,9 @@ FROM play_sessions WHERE profile_id = ? AND id = ?`, s.ProfileID, id).Scan(
 	}
 	if profile.Valid {
 		row.TransitionProfile = profile.String
+	}
+	if manualQueue.Valid {
+		row.ManualQueueJSON = manualQueue.String
 	}
 	return row, true, nil
 }

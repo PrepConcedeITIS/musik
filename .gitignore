@@ -63,6 +63,9 @@ mobile/flutter/android/local.properties
 .cursor/
 .vscode/
 .DS_Store
+.idea
+.unsloth-packages
+unsloth-tmp/
 
 # Reports / coverage
 coverage/
@@ -74,4 +77,3 @@ ios/*.xcodeproj/
 ios/build/
 xcuserdata/
 
-.idea

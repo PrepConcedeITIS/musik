@@ -23,7 +23,11 @@ type Session struct {
 	Prev        int64
 	BackStack   []queue.Item
 	Queue       []queue.Item
-	Exclude     map[int64]bool
+	// Manual holds the listening queue the user built by hand (tracks, albums,
+	// playlists added "next" or "to the end"). It plays before the generated
+	// queue and is never dropped by queue rebuilds.
+	Manual  []queue.Item
+	Exclude map[int64]bool
 	// Allow, when non-nil, fences radio to these track ids for the life of the session.
 	Allow             map[int64]bool
 	Rated             map[int64]string // track_id → like|dislike
@@ -123,6 +127,9 @@ func hydrate(row db.PlaySessionRow) *Session {
 	if row.QueueJSON != "" {
 		_ = json.Unmarshal([]byte(row.QueueJSON), &sess.Queue)
 	}
+	if row.ManualQueueJSON != "" {
+		_ = json.Unmarshal([]byte(row.ManualQueueJSON), &sess.Manual)
+	}
 	if row.CurrentItemJSON != "" {
 		_ = json.Unmarshal([]byte(row.CurrentItemJSON), &sess.CurrentItem)
 	}
@@ -178,6 +185,7 @@ func (e *Engine) persistLocked(sess *Session) {
 	playlistName := sess.PlaylistName
 	playlistKind := sess.PlaylistKind
 	queueItems := append([]queue.Item(nil), sess.Queue...)
+	manualItems := append([]queue.Item(nil), sess.Manual...)
 	currentItem := sess.CurrentItem
 	tasteState := sess.TasteState
 	exclude := make([]int64, 0, len(sess.Exclude))
@@ -200,6 +208,7 @@ func (e *Engine) persistLocked(sess *Session) {
 	updatedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	e.enqueue(func() {
 		qj, _ := json.Marshal(queueItems)
+		mj, _ := json.Marshal(manualItems)
 		cij, _ := json.Marshal(currentItem)
 		tsj, _ := json.Marshal(persistedSessionTaste{SessionState: tasteState, Anchor: anchor, Chapter: chapter, Allow: allowIDs})
 		ej, _ := json.Marshal(exclude)
@@ -209,7 +218,8 @@ func (e *Engine) persistLocked(sess *Session) {
 		_ = e.Store.UpsertPlaySession(db.PlaySessionRow{
 			ID: id, Mode: mode, CurrentID: current,
 			QueueJSON: string(qj), ExcludeJSON: string(ej), RatedJSON: string(rj),
-			DailyIDsJSON: string(dj), DailyPos: dailyPos,
+			ManualQueueJSON: string(mj),
+			DailyIDsJSON:    string(dj), DailyPos: dailyPos,
 			PlaylistName: playlistName, PlaylistKind: playlistKind,
 			CurrentItemJSON: string(cij), TasteStateJSON: string(tsj),
 			ActiveContextsJSON: string(cj), TransitionProfile: profile,

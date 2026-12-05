@@ -106,6 +106,12 @@ func warmTrackIDs(sess *Session) []int64 {
 		ids = append(ids, id)
 	}
 	add(sess.Current)
+	for i, item := range sess.Manual {
+		if i >= 6 {
+			break
+		}
+		add(item.TrackID)
+	}
 	for i, item := range sess.Queue {
 		if i >= 6 {
 			break

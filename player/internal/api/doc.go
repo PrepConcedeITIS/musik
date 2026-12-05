@@ -34,6 +34,7 @@
 //	artist_photos.go artist images
 //	play.go          POST /api/play
 //	session.go       session start, now, jump, back
+//	queue.go         POST /api/session/queue (listening queue)
 //	events.go        listen events
 //	radio.go         personal radio start
 //	share.go         share-radio tokens

@@ -779,6 +779,13 @@ def _plugin_jobs(conn: sqlite3.Connection) -> None:
     )
 
 
+def _manual_queue(conn: sqlite3.Connection) -> None:
+    # Manually enqueued tracks (listening queue): items the user added to the
+    # end of the queue or right after the current track. They play before the
+    # generated queue and survive queue rebuilds.
+    _add_column(conn, "play_sessions", "manual_queue_json TEXT")
+
+
 MIGRATIONS = (
     Migration(1, "baseline", _baseline),
     Migration(2, "future_data_foundation", _future_data_foundation),
@@ -795,6 +802,7 @@ MIGRATIONS = (
     Migration(13, "device_tokens_and_admin_guard", _device_tokens),
     Migration(14, "local_passwords", _local_passwords),
     Migration(15, "plugin_jobs", _plugin_jobs),
+    Migration(16, "manual_queue", _manual_queue),
 )
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version
 

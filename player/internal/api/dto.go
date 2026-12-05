@@ -91,7 +91,7 @@ func (s *Server) playResponse(sess *playback.Session) map[string]any {
 		"index":      sess.DailyPos,
 		"count":      len(sess.DailyIDs),
 		"current":    s.sessionCurrentJSON(sess),
-		"queue":      sess.Queue,
+		"queue":      sess.Upcoming(),
 		"tracks":     s.sessionTracks(sess),
 		"fixed":      playback.IsFixedMode(sess.Mode),
 	}
@@ -105,7 +105,7 @@ func (s *Server) sessionStartResponse(sess *playback.Session) map[string]any {
 		"mode":        sess.Mode,
 		"maturity":    s.Play.Maturity(),
 		"current":     s.sessionCurrentJSON(sess),
-		"queue":       sess.Queue,
+		"queue":       sess.Upcoming(),
 		"context_ids": sessionContextIDs(sess),
 	}
 	annotateRadio(out, sess)
