@@ -85,7 +85,7 @@ func (s *Server) handleSessionEnqueue(w http.ResponseWriter, r *http.Request) {
 	}
 	sess.Lock()
 	defer sess.Unlock()
-	added := s.Play.Enqueue(sess, ids, req.Position == "next")
+	added := s.Play.EnqueueTracks(sess, ids, req.Position == "next")
 	if added == 0 {
 		writeErr(w, 422, "nothing_added", "no playable tracks to enqueue")
 		return

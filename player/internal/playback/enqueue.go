@@ -6,12 +6,12 @@ import (
 	"github.com/torwin-job/musik/player/internal/queue"
 )
 
-// Enqueue adds tracks to the listening queue. In fixed sessions (playlist,
-// album, "listen") the ids join the fixed list right after the current track
-// (next=true) or at its end; in radio sessions they wait in sess.Manual and
-// play before the generated queue. Hard-blocked and unknown tracks are
-// dropped; it returns how many tracks were added.
-func (e *Engine) Enqueue(sess *Session, ids []int64, next bool) int {
+// EnqueueTracks adds tracks to the listening queue. In fixed sessions
+// (playlist, album, "listen") the ids join the fixed list right after the
+// current track (next=true) or at its end; in radio sessions they wait in
+// sess.Manual and play before the generated queue. Hard-blocked and unknown
+// tracks are dropped; it returns how many tracks were added.
+func (e *Engine) EnqueueTracks(sess *Session, ids []int64, next bool) int {
 	if sess == nil {
 		return 0
 	}
