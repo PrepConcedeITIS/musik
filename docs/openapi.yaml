@@ -628,6 +628,30 @@ paths:
       responses:
         '200':
           description: Track array
+  /api/library/albums:
+    delete:
+      summary: Delete an album from the library (administrator)
+      parameters:
+      - name: album
+        in: query
+        required: true
+        description: Album title, as the album tile shows it
+        schema:
+          type: string
+      - name: artist
+        in: query
+        description: Credit the album is listed under (album artist, "Various Artists" for a compilation, else the first credited artist). Omit to accept the title under any credit
+        schema:
+          type: string
+      responses:
+        '200':
+          description: '{ok, artist, album, tracks, deleted, left: [{path, reason}]} — files removed from MUSIK_LIBRARY, catalog rows deactivated, index reloaded'
+        '400':
+          description: album_required
+        '403':
+          description: admin_required
+        '404':
+          description: album_not_found
   /api/library/map:
     get:
       summary: 2D library map (UMAP over CLAP) with mood labels

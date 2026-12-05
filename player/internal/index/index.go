@@ -707,11 +707,19 @@ func Normalize(v []float32) {
 // AlbumOwner is who the track's album is listed under: the album-level
 // credit when the tags carry one, else the primary credited artist.
 func (m Meta) AlbumOwner() string {
-	if owner := strings.TrimSpace(m.AlbumArtist); owner != "" {
+	return AlbumOwner(m.AlbumArtist, m.Artists, m.Artist)
+}
+
+// AlbumOwner is the album-credit rule in one place: the album-level credit
+// when the tags carry one, else the first credited artist, else the raw label.
+// The library groups album tiles by it and the album delete matches by it, so
+// both sides of a delete name the same album.
+func AlbumOwner(albumArtist string, segments []string, artist string) string {
+	if owner := strings.TrimSpace(albumArtist); owner != "" {
 		return owner
 	}
-	if len(m.Artists) > 0 {
-		return strings.TrimSpace(m.Artists[0])
+	if len(segments) > 0 {
+		return strings.TrimSpace(segments[0])
 	}
-	return strings.TrimSpace(m.Artist)
+	return strings.TrimSpace(artist)
 }

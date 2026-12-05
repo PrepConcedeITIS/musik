@@ -124,6 +124,8 @@ function renderAccount(me) {
   $("oidc-link").hidden = !multiUser || !account || !me.oidc;
   $("password-form").hidden = !account?.local_account;
   document.querySelector('[data-view="upload"]').hidden = multiUser && !admin;
+  const delAlbum = $("btn-del-album");
+  if (delAlbum) delAlbum.hidden = multiUser && !admin;
   if (!multiUser || admin) loadPluginTabs().catch(() => clearPluginTabs());
   else clearPluginTabs();
   if (admin) refreshAdminLists().catch((error) => toast(error.message));
@@ -623,6 +625,24 @@ function albumOwner(t) {
   return String(t?.album_artist || "").trim() || primaryArtist(t);
 }
 
+// Who may delete library files: an administrator, or the owner of a
+// single-user install, where every signed-in visitor is that owner.
+function canManageLibrary() {
+  return !multiUser || !!account?.user?.roles?.includes("admin");
+}
+
+// The tracks the server would delete for one album tile: the title plus the
+// credit it is listed under (album artist, else the first credited artist —
+// the same rule as index.AlbumOwner). An empty artist means the whole title.
+function albumTracksForDelete(artist, album) {
+  const owner = (artist || "").trim().toLowerCase();
+  const al = (album || "").trim();
+  return library.filter((t) => {
+    if ((t.album || "").trim() !== al) return false;
+    return !owner || albumOwner(t).toLowerCase() === owner;
+  });
+}
+
 async function loadFavorites() {
   try {
     const data = await api("/api/favorites");
@@ -663,6 +683,18 @@ function setEntityFavChips() {
   const artistOn = trackArtists(current).some((s) => favoriteArtists.has(s));
   if (a) a.classList.toggle("on", artistOn);
   if (b) b.classList.toggle("on", favoriteAlbums.has(albumKey(albumOwner(current), current.album)));
+  setAlbumDeleteHint();
+}
+
+// The delete chip says what it is about to remove, so the confirmation below
+// never arrives as a surprise.
+function setAlbumDeleteHint() {
+  const del = $("btn-del-album");
+  if (!del) return;
+  const tracks = current?.album ? albumTracksForDelete(albumOwner(current), current.album) : [];
+  del.title = tracks.length
+    ? `Удалить альбом «${current.album}» из библиотеки: ${tracks.length} ${ruPlural(tracks.length, "трек", "трека", "треков")}`
+    : "Удалить альбом из библиотеки";
 }
 
 async function toggleFavorite(payload, { withLike = true } = {}) {
@@ -4017,8 +4049,14 @@ function renderLib(q) {
           ${al.tracks} треков
           <span class="tiny tile-pl" data-act="radio">радио</span>
           <span class="tiny tile-pl" data-act="playlist">в плейлист</span>
+          ${canManageLibrary() ? `<span class="tiny tile-del" data-act="delete">удалить</span>` : ""}
         </div>`;
       btn.onclick = (e) => {
+        if (e.target.closest("[data-act=delete]")) {
+          e.preventDefault();
+          deleteAlbum(al.artist, al.album).catch((err) => toast(err.message || String(err)));
+          return;
+        }
         if (e.target.closest("[data-act=radio]")) {
           e.preventDefault();
           startRadio({ artist: al.artist, album: al.album }).catch((err) =>
@@ -6220,6 +6258,36 @@ async function loadPlaylists() {
   });
 }
 
+// deleteAlbum takes one album out of the library: its files under
+// MUSIK_LIBRARY and its catalog rows. The endpoint accepts an administrator
+// only; this confirmation is the guard on the browser side.
+async function deleteAlbum(artist, album) {
+  if (!album) return toast("Нет альбома");
+  if (!canManageLibrary()) return toast("Удаление альбома доступно администратору");
+  const tracks = albumTracksForDelete(artist, album);
+  const label = artist ? `${artist} — ${album}` : album;
+  const count = tracks.length
+    ? `${tracks.length} ${ruPlural(tracks.length, "трек", "трека", "треков")}`
+    : "все файлы альбома";
+  if (!confirm(`Удалить альбом «${label}» из библиотеки?\nИсчезнет ${count}. Файлы удалятся с диска, отменить нельзя.`)) return;
+  const query = new URLSearchParams({ album });
+  if (artist) query.set("artist", artist);
+  const data = await api(`/api/library/albums?${query}`, { method: "DELETE" });
+  const wasPlaying = !!current && tracks.some((t) => t.id === current.id);
+  const left = data?.left?.length || 0;
+  const gone = data?.deleted ?? tracks.length;
+  // Tiles changed: the game flags come from the server again.
+  gameAlbumKeys = new Set();
+  toast(
+    left
+      ? `Альбом убран, но ${left} ${ruPlural(left, "файл", "файла", "файлов")} не удалены с диска`
+      : `Альбом удалён: ${gone} ${ruPlural(gone, "файл", "файла", "файлов")} с диска`
+  );
+  await loadLibrary().catch(() => {});
+  loadHomeCatalog().catch(() => {});
+  if (wasPlaying) await skipTrack().catch(() => {});
+}
+
 async function deletePlaylist(id, name) {
   if (!confirm(`Удалить плейлист «${name}»?`)) return;
   await api(`/api/playlists/${id}?hard=1`, { method: "DELETE" });
@@ -7889,6 +7957,11 @@ function wire() {
       { withLike: false }
     ).catch((e) => toast(e.message || String(e)));
   };
+  $("btn-del-album") &&
+    ($("btn-del-album").onclick = () => {
+      if (!current?.album) return toast("Нет альбома");
+      deleteAlbum(albumOwner(current), current.album).catch((e) => toast(e.message || String(e)));
+    });
   $("btn-similar-now").onclick = async () => {
     if (!current?.id) return toast("Сейчас ничего не играет");
     try {

@@ -1,9 +1,11 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 // parseSegments decodes the JSON array stored in tracks.artist_segments.
@@ -217,4 +219,57 @@ func (s *Store) TrackPath(id int64) (string, error) {
 		return "", nil
 	}
 	return path, err
+}
+
+// DeactivateTracks takes catalog rows out of the library. The row itself stays,
+// so listening history and playlists that still name the track keep working;
+// is_active = 0 is the state the scanner gives a file that disappeared.
+func (s *Store) DeactivateTracks(ids []int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	changed := 0
+	err := s.DB.InTx(context.Background(), func(tx *Tx) error {
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		for _, id := range ids {
+			res, err := tx.Exec(
+				`UPDATE tracks SET is_active = 0, is_duplicate_of = NULL, updated_at = ? WHERE id = ? AND is_active = 1`,
+				now, id)
+			if err != nil {
+				return err
+			}
+			if n, rowsErr := res.RowsAffected(); rowsErr == nil {
+				changed += int(n)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// ForgetAlbumTracks drops the personal references to tracks that left the
+// library, so favourites, "listen later", playlists and tags stop pointing at
+// files that are gone. Every profile is covered on purpose: the album is gone
+// for all of them. Listening history keeps its rows — that is a record of what
+// was played, not a promise about the file.
+func (s *Store) ForgetAlbumTracks(ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	return s.DB.InTx(context.Background(), func(tx *Tx) error {
+		for _, table := range []string{"favorites", "listen_later", "playlist_tracks", "track_tags"} {
+			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE track_id IN (`+placeholders+`)`, args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

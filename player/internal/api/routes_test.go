@@ -53,6 +53,7 @@ func TestRouteScopesAreExplicit(t *testing.T) {
 		"POST /api/settings/restart":                   scopeAdmin,
 		"POST /api/library/upload":                     scopeAdmin,
 		"POST /api/library/rescan":                     scopeAdmin,
+		"DELETE /api/library/albums":                   scopeAdmin,
 		"POST /api/jobs/{kind}":                        scopeAdmin,
 		"GET /api/jobs/{id}":                           scopeAdmin,
 		"GET /api/jobs":                                scopeAdmin,

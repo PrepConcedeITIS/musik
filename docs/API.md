@@ -270,6 +270,7 @@ JSON, кроме стрима, обложек, фото и `POST /api/library/up
 | POST | `/api/settings/restart` | перезапуск воркера и плеера с записанными настройками |
 | POST | `/api/library/upload` | multipart: `file` и `path` внутри библиотеки |
 | POST | `/api/library/rescan` | поставить `full_rescan`. В ответе одинаковые `id` и `job_id` |
+| DELETE | `/api/library/albums` | удалить альбом из библиотеки. `?album=` — название, `?artist=` — кем альбом подписан (альбом-артист, `Various Artists` у сборника, иначе первый исполнитель); без артиста подходит любое название. Файлы удаляются с диска внутри `MUSIK_LIBRARY` (путь вне библиотеки не трогается), строки каталога гасятся (`is_active=0`), записи в избранном, «Потом», плейлистах и тегах убираются, индекс перечитывается. Ответ `{ok, artist, album, tracks, deleted, left}`: `left` — файлы, которые не удалось удалить; их следующая проверка вернёт обратно. Нет альбома — `404 album_not_found`, нет параметров — `400 album_required` |
 | GET | `/api/jobs` | список. `?status=` |
 | GET | `/api/jobs/{id}` | одно задание. Токен устройства может прочитать своё |
 | POST | `/api/jobs/{kind}` | `scan`, `embed`, `clusters`, `library_map`, `daily`, `album_tips`, `full_rescan`, `mix_pack`, `train_ranker`, `deezer`. `deezer` добирает обложки и тексты у уже отсканированных треков. Токен устройства может поставить только `mix_pack`. В ответе одинаковые `id` и `job_id` |

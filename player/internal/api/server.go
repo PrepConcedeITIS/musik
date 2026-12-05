@@ -143,6 +143,7 @@ var apiRoutes = []routeDescriptor{
 	{"GET", "/api/discover/resurfaced", scopeProfile, (*Server).handleDiscoverResurfaced},
 	{"POST", "/api/library/upload", scopeAdmin, (*Server).handleLibraryUpload},
 	{"POST", "/api/library/rescan", scopeAdmin, (*Server).handleLibraryRescan},
+	{"DELETE", "/api/library/albums", scopeAdmin, (*Server).handleLibraryDeleteAlbum},
 	{"POST", "/api/jobs/{kind}", scopeAdmin, (*Server).handleEnqueueJob},
 	{"GET", "/api/jobs/{id}", scopeAdmin, (*Server).handleGetJob},
 	{"GET", "/api/jobs", scopeAdmin, (*Server).handleListJobs},

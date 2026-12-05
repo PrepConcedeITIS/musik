@@ -154,3 +154,17 @@ func GroupAlbums(idx *index.Index) []AlbumGroup {
 	})
 	return out
 }
+
+// MatchAlbum reports whether a track's credit and title are the album tile the
+// interface shows. gotOwner comes from index.AlbumOwner, the same rule
+// GroupAlbums groups by. An empty wantArtist accepts the title under any
+// credit, which is how a title with no credit of its own is still reachable.
+func MatchAlbum(gotOwner, gotAlbum, wantArtist, wantAlbum string) bool {
+	if wantAlbum != "" && !strings.EqualFold(strings.TrimSpace(gotAlbum), strings.TrimSpace(wantAlbum)) {
+		return false
+	}
+	if wantArtist != "" && !strings.EqualFold(strings.TrimSpace(gotOwner), strings.TrimSpace(wantArtist)) {
+		return false
+	}
+	return true
+}

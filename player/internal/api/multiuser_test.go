@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -317,6 +318,85 @@ func TestExplicitBrowserOriginAliases(t *testing.T) {
 		if server.allowedBrowserOrigin(origin) {
 			t.Errorf("untrusted or invalid origin admitted: %s", origin)
 		}
+	}
+}
+
+// TestAlbumDeleteNeedsAnAdministrator pins the access rule of the destructive
+// library endpoint: a plain account is refused before the handler runs, so not
+// one file goes away.
+func TestAlbumDeleteNeedsAnAdministrator(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	databaseURL, path := testdb.Target(t, path)
+	store, err := db.OpenDatabase(databaseURL, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	lib := t.TempDir()
+	cfg := config.Config{DBPath: path, MultiUser: true, PublicBaseURL: "https://musik.test", QueueSize: 6, Library: lib}
+	server := New(cfg, store, index.New(cfg), taste.New(), nil)
+	server.multi = &multiUserState{profiles: make(map[string]*profileState)}
+	ctx := context.Background()
+	adminUser, _, err := store.CreateUserWithDefaultProfile(ctx, "Admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainUser, _, err := store.CreateUserWithDefaultProfile(ctx, "Plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.Exec(`INSERT INTO user_roles(user_id,role) VALUES (?,'admin')`, adminUser); err != nil {
+		t.Fatal(err)
+	}
+	adminToken, adminCSRF, err := store.IssueUserSession(ctx, adminUser, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainToken, plainCSRF, err := store.IssueUserSession(ctx, plainUser, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	album := filepath.Join(lib, "Artist", "Album", "one.flac")
+	if err := os.MkdirAll(filepath.Dir(album), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(album, []byte("audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.Exec(
+		`INSERT INTO tracks(id, path, title, artist, album, created_at, updated_at)
+VALUES (7, ?, 'One', 'Artist', 'Album', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, album,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := server.Handler()
+	call := func(method, target, token, csrf string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://musik.test"+target, nil)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		req.Header.Set("Origin", "https://musik.test")
+		req.Header.Set("X-CSRF-Token", csrf)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	target := "/api/library/albums?artist=Artist&album=Album"
+
+	refused := call(http.MethodDelete, target, plainToken, plainCSRF)
+	if refused.Code != http.StatusForbidden || !strings.Contains(refused.Body.String(), "admin_required") {
+		t.Fatalf("plain account: %d %s", refused.Code, refused.Body.String())
+	}
+	if _, err := os.Stat(album); err != nil {
+		t.Fatalf("a plain account deleted a file: %v", err)
+	}
+
+	accepted := call(http.MethodDelete, target, adminToken, adminCSRF)
+	if accepted.Code != http.StatusOK {
+		t.Fatalf("administrator: %d %s", accepted.Code, accepted.Body.String())
+	}
+	if _, err := os.Stat(album); !os.IsNotExist(err) {
+		t.Fatalf("album file survived: %v", err)
 	}
 }
 

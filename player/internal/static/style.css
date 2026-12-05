@@ -681,6 +681,15 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
   font-size: .7rem;
   color: var(--fg);
 }
+/* Album delete on a library tile: administrator only, so it reads as a warning. */
+.lib-tile .tile-del {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--tint-strong));
+}
+.lib-tile .tile-del:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
 .lib-tile .letter {
   position: absolute;
   inset: 0;
@@ -798,6 +807,17 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
   color: var(--fg);
   border-color: var(--accent-line);
   background: var(--accent-soft);
+}
+/* Destructive chips (delete an album) never borrow the accent hover. */
+.chip.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+  background: transparent;
+}
+.chip.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 .card-heart {
   position: absolute;
