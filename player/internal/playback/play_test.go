@@ -12,6 +12,7 @@ import (
 	"github.com/torwin-job/musik/player/internal/config"
 	"github.com/torwin-job/musik/player/internal/db"
 	"github.com/torwin-job/musik/player/internal/index"
+	"github.com/torwin-job/musik/player/internal/library"
 	"github.com/torwin-job/musik/player/internal/queue"
 	"github.com/torwin-job/musik/player/internal/taste"
 	"github.com/torwin-job/musik/player/internal/testdb"
@@ -202,6 +203,96 @@ func TestResolvePlayIDsByArtist(t *testing.T) {
 	}
 	if name != "Artist" || !reflect.DeepEqual(ids, []int64{11, 22, 33}) {
 		t.Fatalf("ids=%v name=%q", ids, name)
+	}
+}
+
+// creditsAlbum is the compilation of the credit fixtures below.
+const creditsAlbum = "Силовая тренировка"
+
+// creditEngine builds a compilation and a credited track: the album shelf asks
+// for tracks.album_artist, while tracks.artist keeps a single artist or the
+// whole collaboration string.
+func creditEngine(t *testing.T) *Engine {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "credits-test.db")
+	databaseURL, path := testdb.Target(t, path)
+	store, err := db.OpenDatabase(databaseURL, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	cfg := config.Config{QueueSize: 6, ProfileFormingAt: 3, ProfileReadyAt: 8}
+	idx := index.New(cfg)
+	rows := []db.TrackRow{
+		{ID: 11, Title: "Be Junior", Artist: "Foxmelody", AlbumArtist: "Разные артисты", Album: creditsAlbum, Embedding: index.Float32Bytes([]float32{1, 11}), Dim: 2},
+		{ID: 22, Title: "Run", Artist: "Jogger", AlbumArtist: "Разные артисты", Album: creditsAlbum, Embedding: index.Float32Bytes([]float32{1, 22}), Dim: 2},
+		{ID: 33, Title: "Fellini 2001 Tour", Artist: "Thomas/БИ-2/Сплин", ArtistSegments: []string{"Thomas", "БИ-2", "Сплин"}, Album: "Fellini", Embedding: index.Float32Bytes([]float32{1, 33}), Dim: 2},
+	}
+	if err := idx.Load(rows); err != nil {
+		t.Fatal(err)
+	}
+	return New(cfg, store, idx, taste.New(), queue.NewBuilder(idx, cfg))
+}
+
+func TestResolvePlayIDsMatchesAlbumCreditAndCollaborators(t *testing.T) {
+	engine := creditEngine(t)
+	tests := []struct {
+		name string
+		spec PlaySpec
+		want []int64
+	}{
+		{
+			name: "album credit",
+			spec: PlaySpec{Artist: "Разные артисты", Album: creditsAlbum},
+			want: []int64{11, 22},
+		},
+		{
+			name: "collaborator segment",
+			spec: PlaySpec{Artist: "Сплин"},
+			want: []int64{33},
+		},
+		{
+			name: "first credited artist",
+			spec: PlaySpec{Artist: "Thomas", Album: "Fellini"},
+			want: []int64{33},
+		},
+		{
+			name: "raw artist string",
+			spec: PlaySpec{Artist: "Thomas/БИ-2/Сплин", Album: "Fellini"},
+			want: []int64{33},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ids, _, err := engine.ResolvePlayIDs(test.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(ids, test.want) {
+				t.Fatalf("ids=%v, want %v", ids, test.want)
+			}
+		})
+	}
+}
+
+// TestEveryAlbumGroupResolvesToTracks keeps /api/play in step with the album
+// shelf: whatever /api/albums lists must be playable by the artist and album
+// it shows.
+func TestEveryAlbumGroupResolvesToTracks(t *testing.T) {
+	engine := creditEngine(t)
+	groups := library.GroupAlbums(engine.Idx)
+	if len(groups) != 2 {
+		t.Fatalf("groups=%d, want 2", len(groups))
+	}
+	for _, group := range groups {
+		ids, _, err := engine.ResolvePlayIDs(PlaySpec{Artist: group.Artist, Album: group.Album})
+		if err != nil {
+			t.Fatalf("album %q by %q: %v", group.Album, group.Artist, err)
+		}
+		if len(ids) != group.Tracks {
+			t.Fatalf("album %q by %q: ids=%v, want %d tracks", group.Album, group.Artist, ids, group.Tracks)
+		}
 	}
 }
 

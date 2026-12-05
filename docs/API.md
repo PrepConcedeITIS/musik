@@ -101,7 +101,7 @@ JSON, кроме стрима, обложек, фото и `POST /api/library/up
 | POST | `/api/session/jump` | `{session_id, index? \| track_id}` в фиксированном списке |
 | POST | `/api/session/back` | предыдущий трек списка или радио |
 | GET | `/api/now` | current, queue, имя, режим. `?session_id=` |
-| POST | `/api/play` | фиксированный список: `{track_id \| track_ids \| artist \| album, start_index?, start_track_id?, name?}` |
+| POST | `/api/play` | фиксированный список: `{track_id \| track_ids \| artist \| album, start_index?, start_track_id?, name?}`. `artist` сопоставляется так же, как в `/api/library`: подходит и имя альбома из `album_artist` (сборник), и любой соавтор из строки исполнителей |
 | GET | `/api/playback/state` | где остановились: сессия, трек, позиция |
 | PUT | `/api/playback/state` | записать позицию с устройства, которое сейчас играет |
 | POST | `/api/events` | события прослушивания |

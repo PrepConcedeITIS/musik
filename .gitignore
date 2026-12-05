@@ -73,3 +73,5 @@ htmlcov/
 ios/*.xcodeproj/
 ios/build/
 xcuserdata/
+
+.idea

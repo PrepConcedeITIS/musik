@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/torwin-job/musik/player/internal/library"
 	"github.com/torwin-job/musik/player/internal/queue"
 )
 
@@ -46,13 +47,14 @@ func (e *Engine) ResolvePlayIDs(spec PlaySpec) (ids []int64, name string, err er
 	artist := strings.TrimSpace(spec.Artist)
 	album := strings.TrimSpace(spec.Album)
 	if artist != "" || album != "" {
+		// An album is listed under its album credit (tracks.album_artist) and a
+		// credited track stores every artist in tracks.artist, so the request may
+		// carry a name the raw artist column never holds. Match the way
+		// /api/library does, which is how the album and artist shelves are built.
 		n := e.Idx.Size()
 		for i := 0; i < n; i++ {
 			m := e.Idx.MetaAt(i)
-			if artist != "" && !strings.EqualFold(strings.TrimSpace(m.Artist), artist) {
-				continue
-			}
-			if album != "" && !strings.EqualFold(strings.TrimSpace(m.Album), album) {
+			if !library.MatchArtistAlbum(m.Artist, m.Artists, m.AlbumArtist, m.Album, artist, album) {
 				continue
 			}
 			ids = append(ids, m.ID)

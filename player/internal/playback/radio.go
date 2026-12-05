@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/torwin-job/musik/player/internal/index"
+	"github.com/torwin-job/musik/player/internal/library"
 )
 
 // A forgotten station anchors on tracks this profile finished often and then left alone:
@@ -218,10 +219,11 @@ func (e *Engine) trackMatchesAnchor(id int64, a RadioAnchor) bool {
 	m := e.Idx.MetaAt(row)
 	switch a.Kind {
 	case "artist":
-		return strings.EqualFold(strings.TrimSpace(m.Artist), strings.TrimSpace(a.Artist))
+		// The anchor may name an album credit or one collaborator of a credited
+		// track, neither of which is the raw artist string.
+		return library.MatchArtistAlbum(m.Artist, m.Artists, m.AlbumArtist, m.Album, a.Artist, "")
 	case "album":
-		return strings.EqualFold(strings.TrimSpace(m.Album), strings.TrimSpace(a.Album)) &&
-			(strings.TrimSpace(a.Artist) == "" || strings.EqualFold(strings.TrimSpace(m.Artist), strings.TrimSpace(a.Artist)))
+		return library.MatchArtistAlbum(m.Artist, m.Artists, m.AlbumArtist, m.Album, a.Artist, a.Album)
 	case "track":
 		return id == a.TrackID
 	case "forgotten":
