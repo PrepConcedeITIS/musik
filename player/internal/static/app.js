@@ -67,6 +67,7 @@ let lastPos = 0;
 let library = [];
 let libTab = "tracks";
 let libArtist = null; // artist page open inside the "artists" tab
+let libAlbum = null; // album detail open inside the "albums" tab
 let libSort = "artist";
 let plAddTab = "tracks";
 let plAddSort = "artist";
@@ -1902,9 +1903,7 @@ function renderEntityShelf(el, items, kind) {
         )
       );
       btn.onclick = () =>
-        playFixed({ artist: item.artist, album: item.album }).catch((e) =>
-          toast(e.message || String(e))
-        );
+        openAlbum(item.artist, item.album);
     } else {
       btn.className = "mix-card entity-card track-card";
       const id = item.id || item.track_id;
@@ -3944,6 +3943,7 @@ function renderLib(q) {
       ul.hidden = true;
       grid.hidden = true;
       $("lib-artist-head").hidden = true;
+      $("lib-album-head").hidden = true;
       showLibraryMap();
       return;
     }
@@ -3954,6 +3954,13 @@ function renderLib(q) {
   $("lib-artist-head").hidden = !artistPage;
   if (artistPage) {
     renderArtistPage(qq);
+    return;
+  }
+
+  const albumPage = libTab === "albums" && !!libAlbum;
+  $("lib-album-head").hidden = !albumPage;
+  if (albumPage) {
+    renderAlbumPage(qq);
     return;
   }
 
@@ -4071,7 +4078,7 @@ function renderLib(q) {
           );
           return;
         }
-        playFixed({ artist: al.artist, album: al.album }).catch((err) => toast(err.message || String(err)));
+        openAlbum(al.artist, al.album);
       };
       grid.appendChild(btn);
     });
@@ -4122,6 +4129,40 @@ function openArtist(name) {
   if (filter) filter.value = "";
   setView("library");
   window.scrollTo(0, 0);
+}
+
+function openAlbum(albumArtist, albumName) {
+  libTab = "albums";
+  libAlbum = { artist: albumArtist, album: albumName };
+  const filter = $("lib-filter");
+  if (filter) filter.value = "";
+  setView("library");
+  window.scrollTo(0, 0);
+}
+
+function renderAlbumPage(qq) {
+  const ul = $("lib-list");
+  const grid = $("lib-grid");
+  const tracks = tracksOfAlbum(libAlbum.artist, libAlbum.album);
+  $("lib-album-name").textContent = libAlbum.album;
+  $("lib-album-artist").textContent = libAlbum.artist || "разные исполнители";
+  $("lib-album-meta").textContent = `${tracks.length} ${ruPlural(tracks.length, "трек", "трека", "треков")}`;
+  grid.hidden = true;
+  grid.innerHTML = "";
+  ul.hidden = false;
+  ul.innerHTML = "";
+  if (!tracks.length) {
+    ul.innerHTML = '<li class="sub" style="padding:.8rem 0">В альбоме нет треков в библиотеке</li>';
+    return;
+  }
+  renderTrackRows(
+    ul,
+    sortTracks(
+      tracks.filter((t) => !qq || `${t.title}`.toLowerCase().includes(qq)),
+      libSort
+    ),
+    { listName: `${libAlbum.artist || ""} — ${libAlbum.album}` }
+  );
 }
 
 // listName: when set, clicking a title plays the whole shown list starting at
@@ -7893,6 +7934,7 @@ function wire() {
   document.querySelectorAll("#view-library .seg-btn[data-lib]").forEach((b) => {
     b.onclick = () => {
       libArtist = null;
+      libAlbum = null;
       setLibTab(b.dataset.lib);
     };
   });
@@ -7900,6 +7942,10 @@ function wire() {
   $("lib-artist-back").onclick = () => {
     libArtist = null;
     setLibTab("artists");
+  };
+  $("lib-album-back").onclick = () => {
+    libAlbum = null;
+    setLibTab("albums");
   };
   $("lib-artist-play").onclick = () => {
     if (libArtist) playFixed({ artist: libArtist }).catch((e) => toast(e.message || String(e)));
@@ -7909,6 +7955,16 @@ function wire() {
   };
   $("lib-artist-playlist").onclick = () => {
     const ids = tracksOfArtist(libArtist).map((t) => t.id);
+    if (ids.length) pickPlaylistForTracks(ids).catch((e) => toast(e.message || String(e)));
+  };
+  $("lib-album-play").onclick = () => {
+    if (libAlbum) playFixed({ artist: libAlbum.artist, album: libAlbum.album }).catch((e) => toast(e.message || String(e)));
+  };
+  $("lib-album-radio").onclick = () => {
+    if (libAlbum) startRadio({ artist: libAlbum.artist, album: libAlbum.album }).catch((e) => toast(e.message || String(e)));
+  };
+  $("lib-album-playlist").onclick = () => {
+    const ids = tracksOfAlbum(libAlbum.artist, libAlbum.album).map((t) => t.id);
     if (ids.length) pickPlaylistForTracks(ids).catch((e) => toast(e.message || String(e)));
   };
   $("lib-sort").onchange = () => {
