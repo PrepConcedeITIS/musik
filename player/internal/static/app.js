@@ -476,7 +476,76 @@ function setView(name, nav = NAV_OF_VIEW[name]) {
     loadRules().catch(console.error);
   }
   window.scrollTo({ top: 0, behavior: "smooth" });
+  pushNavState();
 }
+
+// ---- Section history for the web "back" button ----
+// The app switches sections without changing the URL, so the browser's (or
+// the phone's) back button would leave the app right away. Every section
+// change gets a history entry and popstate replays it, so "back" returns to
+// the previously opened section instead of exiting.
+let navApplying = false;
+let navLastState = null;
+
+function currentNavState() {
+  const active = document.querySelector(".view.active");
+  const view = active ? active.id.slice("view-".length) : "home";
+  const detail = $("pl-detail");
+  const pl = view === "collections" && detail && !detail.hidden ? selectedPlaylistId : null;
+  return {
+    musikNav: 1,
+    view,
+    nav: document.body.dataset.nav || "",
+    tab: libTab,
+    artist: libArtist,
+    album: libAlbum ? { artist: libAlbum.artist, album: libAlbum.album } : null,
+    pl,
+  };
+}
+
+function sameNavState(a, b) {
+  return !!a && !!b
+    && a.view === b.view && a.nav === b.nav && a.tab === b.tab
+    && a.artist === b.artist && a.pl === b.pl
+    && (a.album?.artist || "") === (b.album?.artist || "")
+    && (a.album?.album || "") === (b.album?.album || "");
+}
+
+function pushNavState() {
+  if (navApplying) return;
+  const st = currentNavState();
+  if (sameNavState(st, navLastState)) return;
+  navLastState = st;
+  history.pushState(st, "");
+}
+
+function closePlaylistDetail() {
+  const box = $("pl-detail");
+  if (box) box.hidden = true;
+  selectedPlaylistId = null;
+}
+
+async function applyNavState(st) {
+  navApplying = true;
+  navLastState = st;
+  try {
+    if (st.view !== "collections" || st.pl == null) closePlaylistDetail();
+    if (st.view === "library") {
+      libTab = st.tab || "tracks";
+      libArtist = st.artist || null;
+      libAlbum = st.album ? { ...st.album } : null;
+    }
+    setView(st.view, st.nav);
+    if (st.view === "collections" && st.pl != null) await openPlaylist(st.pl);
+  } finally {
+    navApplying = false;
+  }
+}
+
+window.addEventListener("popstate", (event) => {
+  const st = event.state;
+  if (st && st.musikNav) applyNavState(st).catch(console.error);
+});
 
 function shelfMax(el) {
   return Math.max(0, el.scrollWidth - el.clientWidth);
@@ -3934,6 +4003,7 @@ function setLibTab(tab) {
   }
   libSort = fillSortSelect($("lib-sort"), tab === "games" ? "albums" : tab === "artists" && libArtist ? "artist-page" : tab, libSort);
   renderLib(ph?.value || "");
+  pushNavState();
 }
 
 async function loadLibrary() {
@@ -6365,9 +6435,8 @@ async function deletePlaylist(id, name) {
   if (!confirm(`Удалить плейлист «${name}»?`)) return;
   await api(`/api/playlists/${id}?hard=1`, { method: "DELETE" });
   if (selectedPlaylistId === Number(id)) {
-    const box = $("pl-detail");
-    if (box) box.hidden = true;
-    selectedPlaylistId = null;
+    closePlaylistDetail();
+    pushNavState();
   }
   toast("Плейлист убран");
   await loadPlaylists();
@@ -6522,6 +6591,7 @@ async function openPlaylist(id) {
   const pl = await api(`/api/playlists/${id}`);
   const box = $("pl-detail");
   box.hidden = false;
+  pushNavState();
   const tracks = pl.tracks || [];
   const canEdit = isCustomPlaylist(pl);
   box.innerHTML = `
@@ -6569,8 +6639,8 @@ async function openPlaylist(id) {
     </div>`;
   box.scrollIntoView({ behavior: "smooth", block: "start" });
   $("btn-pl-back").onclick = () => {
-    box.hidden = true;
-    selectedPlaylistId = null;
+    closePlaylistDetail();
+    pushNavState();
   };
   $("btn-pl-play-here").onclick = async () => {
     const data = await api(`/api/playlists/${id}/play`, { method: "POST", body: "{}" });
@@ -8246,6 +8316,16 @@ async function bootApp() {
 wireAudio();
 wireSync();
 wire();
+
+// Seed the first history entry so the back button fires popstate (landing on
+// the current section) instead of leaving the app immediately.
+if (!history.state || !history.state.musikNav) {
+  navLastState = currentNavState();
+  history.replaceState(navLastState, "");
+} else {
+  // Reload kept the history entry: remember it so equal states are not pushed twice.
+  navLastState = history.state;
+}
 
 $("login-form").onsubmit = (e) => {
   e.preventDefault();
