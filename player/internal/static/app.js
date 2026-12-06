@@ -5318,6 +5318,8 @@ const SYNC_POLL_MS = 5000;
 let syncOwner = false;
 let lastSyncWrite = 0;
 let lastSyncSeen = 0; // ms timestamp of the newest state already applied/written
+let lastClaimRetry = 0; // throttle for re-claims after a rejected heartbeat
+const CLAIM_RETRY_MS = 2000;
 
 function syncStamp(st) {
   const t = Date.parse(st?.updated_at || "");
@@ -5342,23 +5344,55 @@ function pushPlaybackState({ playing, keepalive = false, claim = false } = {}) {
   fetch("/api/playback/state", {
     method: "PUT",
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
+    // This is a raw fetch (it needs `keepalive`, which api() does not set), so
+    // it must attach the CSRF header itself like api() does — otherwise the
+    // server rejects every claim/heartbeat with 403 and the resume position
+    // stays frozen at whatever was saved last.
+    headers: { "Content-Type": "application/json", ...csrfHeaders() },
     body,
     keepalive,
   })
-    .then((r) => (r.ok ? r.json() : null))
+    .then((r) => {
+      if (!r.ok) {
+        console.warn("playback state sync: http", r.status);
+        return null;
+      }
+      return r.json();
+    })
     .then((d) => {
       if (!d?.state) return;
       if (d.ok) {
         const at = syncStamp(d.state);
         if (at > lastSyncSeen) lastSyncSeen = at;
-      } else {
-        // Another device claimed playback in the meantime.
-        lastSyncSeen = syncStamp(d.state);
-        yieldPlayback(d.state).catch(() => {});
+        return;
       }
+      // Heartbeat rejected. Two situations end up here:
+      //  - another device really took over: its row is a different track;
+      //  - this tab lost ownership with no takeover behind it (the claim
+      //    request failed somewhere, or the row still carries the client_id
+      //    of an earlier page load). The row then holds the very track that
+      //    plays here; plain heartbeats can never apply in that state, so
+      //    the tab would silently go write-less and a reload would resume a
+      //    stale track. Re-claim the row instead of giving up on it.
+      const at = syncStamp(d.state);
+      if (d.state.track_id === current?.id) {
+        if (!audio.paused) {
+          const now = Date.now();
+          if (now - lastClaimRetry >= CLAIM_RETRY_MS) {
+            lastClaimRetry = now;
+            pushPlaybackState({ playing: true, claim: true });
+          }
+          return;
+        }
+        // Paused on the same track: the next play claims the row again.
+        // Don't cue the stale position over the paused one.
+        if (at > lastSyncSeen) lastSyncSeen = at;
+        return;
+      }
+      lastSyncSeen = at;
+      yieldPlayback(d.state).catch(() => {});
     })
-    .catch(() => {});
+    .catch((e) => console.warn("playback state sync failed", e));
 }
 
 // Another device owns playback now: stop here (ownership first, so the pause
@@ -5416,8 +5450,15 @@ async function restorePlayback() {
   try {
     data = await api("/api/playback/state");
   } catch (_) {}
+  // Playback may have started while the state was in flight (a quick tap on
+  // a track right after a reload). The row read above is older than that
+  // playback; cueing it would replace the live track and persist the stale
+  // position on the next heartbeat, so a later reload would resume a track
+  // from days ago. Leave the live player alone.
+  const started = () => syncOwner || !!current || !$("audio").paused;
   const st = data?.state;
   if (st?.track_id) {
+    if (started()) return;
     lastSyncSeen = syncStamp(st);
     await cuePlaybackState(st, data.track);
     return;
@@ -5426,6 +5467,7 @@ async function restorePlayback() {
   if (!sessionId) return;
   try {
     const now = await api(`/api/now?session_id=${encodeURIComponent(sessionId)}`);
+    if (started()) return;
     if (now?.current) applyPlayPayload(now, { autoplay: false });
   } catch (_) {
     setSession(null);
