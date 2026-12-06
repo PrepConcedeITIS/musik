@@ -94,6 +94,11 @@ func (s *Server) staticHandler() http.Handler {
 			return
 		}
 		setStaticCacheControl(w, r.URL.Path)
+		if strings.HasSuffix(r.URL.Path, ".js") {
+			// Service workers insist on a JavaScript MIME type, and Go's mime
+			// table is empty on minimal images (sniffing would yield text/plain).
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		}
 		if r.URL.Path == "/" || r.URL.Path == "" {
 			page := s.uiPage(r)
 			f, err := s.Static.Open(page)
@@ -157,8 +162,10 @@ func staticCacheControl(path string) string {
 		// Revalidate the page itself: with max-age=3600 a browser keeps an old
 		// index.html (and the app.js it pairs with) for up to an hour after a deploy.
 		return "no-cache"
-	case "/app.js", "/style.css", "/fonts.css", "/redesign.css", "/rainedev.css", "/rainedev.js":
+	case "/app.js", "/style.css", "/fonts.css", "/redesign.css", "/rainedev.css", "/rainedev.js", "/sw.js":
 		// Revalidate with the page. max-age kept a stale UI for an hour after a refresh.
+		// The service worker revalidates too: browsers only check sw.js for updates
+		// every 24h by default, so it must stay no-cache for quick fixes to land.
 		return "no-cache"
 	default:
 		if strings.HasPrefix(path, "/themes/") && strings.HasSuffix(path, ".css") {
@@ -293,15 +300,26 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleManifest(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/manifest+json")
+	// Icons ship in the static bundle; they make the web app installable
+	// (Chrome/Android require a 192px and a 512px icon, iOS uses apple-touch-icon).
 	_, _ = w.Write([]byte(`{
+  "id": "/",
   "name": "musik",
   "short_name": "musik",
+  "description": "Локальный умный музыкальный плеер",
+  "lang": "ru",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
   "background_color": "#141210",
   "theme_color": "#c45c26",
-  "description": "Local smart music player"
+  "categories": ["music"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
 }`))
 }
 

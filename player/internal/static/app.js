@@ -8313,9 +8313,78 @@ async function bootApp() {
   restorePlayback().catch(console.error);
 }
 
+// ---- PWA: install as a mobile app ----
+// Chrome/Android (and Edge on desktop) fire beforeinstallprompt once the
+// manifest + service worker criteria are met; we offer an install button
+// then. iOS Safari has no such event: the manifest, apple-touch-icon and
+// the apple-mobile-web-app meta tags make "Поделиться → На экран «Домой»"
+// install the app there.
+let installPromptEvent = null;
+
+function standaloneMode() {
+  return window.matchMedia?.("(display-mode: standalone)")?.matches === true || navigator.standalone === true;
+}
+
+function showInstallBanner() {
+  if (standaloneMode() || document.getElementById("install-banner")) return;
+  const bar = document.createElement("div");
+  bar.id = "install-banner";
+  bar.style.cssText = [
+    "position:fixed",
+    "left:50%",
+    "transform:translateX(-50%)",
+    "bottom:calc(5.4rem + env(safe-area-inset-bottom))",
+    "z-index:40",
+    "width:min(740px, calc(100% - 1.4rem))",
+    "display:flex",
+    "align-items:center",
+    "gap:.6rem",
+    "padding:.55rem .65rem .55rem .9rem",
+    "border-radius:var(--radius, 18px)",
+    "border:1px solid var(--line, rgba(255,255,255,.14))",
+    "background:var(--surface-strong, #221a14)",
+    "box-shadow:0 18px 50px rgba(0,0,0,.5)",
+    "backdrop-filter:blur(14px)",
+  ].join(";");
+  bar.innerHTML = `
+    <span style="flex:1;min-width:0">Установить musik как приложение?</span>
+    <button type="button" class="btn primary" id="install-now" style="flex:0 0 auto">Установить</button>
+    <button type="button" class="btn quiet" id="install-later" style="flex:0 0 auto">Позже</button>`;
+  document.body.append(bar);
+  $("install-now").onclick = async () => {
+    const evt = installPromptEvent;
+    bar.remove();
+    if (!evt) return;
+    installPromptEvent = null;
+    try {
+      await evt.prompt();
+      await evt.userChoice;
+    } catch (_) {}
+  };
+  $("install-later").onclick = () => bar.remove();
+}
+
+function wirePwa() {
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch((e) => console.warn("service worker", e));
+    });
+  }
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    installPromptEvent = e;
+    showInstallBanner();
+  });
+  window.addEventListener("appinstalled", () => {
+    installPromptEvent = null;
+    document.getElementById("install-banner")?.remove();
+  });
+}
+
 wireAudio();
 wireSync();
 wire();
+wirePwa();
 
 // Seed the first history entry so the back button fires popstate (landing on
 // the current section) instead of leaving the app immediately.
