@@ -1231,6 +1231,27 @@ function applyPlayPayload(data, { autoplay = true } = {}) {
   syncRadioChrome(data);
 }
 
+// The artist · album line under the now-playing title doubles as navigation:
+// each part opens that artist's or album's page in the library. The current
+// track comes from trackJSON (artist string + optional album_artist), so
+// primaryArtist/albumOwner line up with how the library groups tracks.
+function renderNowMeta(track) {
+  const el = $("artist");
+  if (!el) return;
+  const artist = primaryArtist(track);
+  const album = String(track.album || "").trim();
+  const parts = [];
+  if (artist) parts.push(`<button type="button" class="np-link" data-np="artist" title="Открыть артиста в библиотеке">${escapeHtml(artist)}</button>`);
+  if (album) parts.push(`<button type="button" class="np-link" data-np="album" title="Открыть альбом в библиотеке">${escapeHtml(album)}</button>`);
+  el.innerHTML = parts.join('<span class="np-sep"> · </span>');
+  el.querySelectorAll("[data-np]").forEach((btn) => {
+    btn.onclick = () => {
+      if (btn.dataset.np === "artist") openArtist(primaryArtist(track));
+      else if (track.album) openAlbum(albumOwner(track), track.album);
+    };
+  });
+}
+
 // autoplay=false loads the track paused (resume after reload / from another
 // device); startAt and listened restore the position and the listened time so
 // the eventual track_end reports the whole listen; announce=false skips
@@ -1251,7 +1272,7 @@ function renderNow(track, { autoplay = true, startAt = 0, listened = 0, announce
     return;
   }
   $("title").textContent = track.title || "#" + track.id;
-  $("artist").textContent = [track.artist, track.album].filter(Boolean).join(" · ");
+  renderNowMeta(track);
   setNowSource(track.source);
   $("art-fallback").textContent = (track.title || "").slice(0, 1).toUpperCase();
   if (track.artwork) {
