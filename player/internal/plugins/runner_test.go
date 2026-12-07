@@ -309,6 +309,39 @@ raise SystemExit(0)
 	}
 }
 
+// A plugin that emits its result and exits immediately used to race the pipe
+// teardown: cmd.Wait (StdoutPipe) closed the read end as soon as the process
+// exited, so a reader goroutine that had not been scheduled yet saw a closed
+// file and a valid result surfaced as "plugin protocol is invalid" — the
+// TestImportURLLimitsConcurrency flake on loaded CI runners. Repeat the fast
+// exit to shake that scheduling loose.
+func TestImportURLResultSurvivesImmediateExit(t *testing.T) {
+	library := t.TempDir()
+	dir := t.TempDir()
+	script := writeScript(t, dir, "plugin", runPlugin("example", `
+lib = pathlib.Path(req["input"]["library"])
+dest = req["input"]["dest_dir"]
+final = lib.joinpath(*dest.split("/"), "track.flac")
+final.parent.mkdir(parents=True, exist_ok=True)
+final.write_bytes(b"audio")
+emit({"type": "result", "protocol": "1", "id": req["id"], "result": {"paths": [dest + "/track.flac"]}})
+raise SystemExit(0)
+`))
+	limits := testLimits()
+	runner := NewRunner(limits)
+	for i := 0; i < 10; i++ {
+		res, err := runner.ImportURL(context.Background(), examplePlugin(script), ImportJob{
+			ID: "job-" + strconv.Itoa(i), URL: "https://example.invalid/track", Library: library,
+		})
+		if err != nil {
+			t.Fatalf("iteration %d: %v", i, err)
+		}
+		if len(res.Paths) != 1 || !strings.HasSuffix(res.Paths[0], "track.flac") {
+			t.Fatalf("iteration %d: paths = %#v", i, res.Paths)
+		}
+	}
+}
+
 func TestImportURLLineLimit(t *testing.T) {
 	dir := t.TempDir()
 	script := writeScript(t, dir, "plugin", runPlugin("example", `

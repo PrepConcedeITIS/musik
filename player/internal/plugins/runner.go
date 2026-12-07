@@ -306,10 +306,29 @@ func (r *Runner) wait(ctx context.Context, proc *running, secret string, readStd
 	}()
 
 	exit, cause = supervise(procCtx, proc.cmd, r.limits.KillGrace, session.reason)
+	// The process is gone, but its output may still be buffered: the readers
+	// must drain to EOF before the fds close. Closing underneath a late
+	// reader (what cmd.Wait + StdoutPipe used to do) makes a valid result
+	// surface as a closed-file error and get misread as a protocol
+	// violation. A descendant that inherited the write end would hold EOF
+	// back, so the drain is bounded by KillGrace; then the fds are closed to
+	// free the readers and a stuck stderr is abandoned.
+	drained := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(r.limits.KillGrace):
+	}
 	_ = proc.stdout.Close()
 	_ = proc.stderr.Close()
-	wg.Wait()
-	return <-stderrC, exit, cause
+	select {
+	case stderr = <-stderrC:
+	default:
+	}
+	return stderr, exit, cause
 }
 
 func checkExecutable(path string) error {

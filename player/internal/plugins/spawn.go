@@ -36,22 +36,50 @@ func startProcess(executable, arg, secret string, grace time.Duration) (*running
 	cmd.WaitDelay = grace
 	configureProcess(cmd)
 
-	stdin, err := cmd.StdinPipe()
+	// Own pipes instead of cmd.StdinPipe()/StdoutPipe()/StderrPipe(): Wait
+	// closes those the moment the process exits, which can pull the fd out
+	// from under a reader goroutine that has not drained the buffer yet — a
+	// result written just before exit would then surface as a closed-file
+	// read error and be misread as a protocol violation. With our own pipes
+	// Wait leaves the fds alone and readers see EOF only after every
+	// buffered byte.
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
+		stdinR.Close()
+		stdinW.Close()
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
+		stdinR.Close()
+		stdinW.Close()
+		stdoutR.Close()
+		stdoutW.Close()
 		return nil, err
 	}
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 	if err := cmd.Start(); err != nil {
+		stdinR.Close()
+		stdinW.Close()
+		stdoutR.Close()
+		stdoutW.Close()
+		stderrR.Close()
+		stderrW.Close()
 		return nil, err
 	}
-	return &running{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr}, nil
+	// The child holds its own duplicates of all three; drop the parent's
+	// unused ends. stdinW stays for the request line, stdoutR/stderrR for
+	// the readers; wait() closes the read ends once the readers drained.
+	stdinR.Close()
+	stdoutW.Close()
+	stderrW.Close()
+	return &running{cmd: cmd, stdin: stdinW, stdout: stdoutR, stderr: stderrR}, nil
 }
 
 func childEnv(secret string) []string {
