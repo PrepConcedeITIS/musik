@@ -59,10 +59,10 @@ JSON, кроме стрима, обложек, фото и `POST /api/library/up
 
 | Метод | Путь | Что делает |
 |-------|------|------------|
-| GET | `/api/library` | плоский список. `?artist=` `?album=` `?limit=` (потолок 2000). У строки есть `plays`, `early_skips`, `last_played_at`. Сортировку «чаще / давно не играло / ни разу» делает интерфейс |
+| GET | `/api/library` | плоский список. `?artist=` `?album=` `?limit=` (потолок 2000), пагинация `?offset=`, сортировка `?sort=artist\|title\|album\|plays\|stale\|never\|random` (+`?seed=` для `random`: один seed — один стабильный порядок), поиск `?q=` (артист/трек/альбом), `?fav=1` — только избранное профиля. Когда полный набор совпадений просканирован (есть `sort`/`offset`/`q`/`fav`/`artist`/`album` или `limit` не задан), всего совпадений возвращается в заголовке `X-Total-Count`. У строки есть `plays`, `early_skips`, `last_played_at` |
 | GET | `/api/library/map` | карта библиотеки профиля: `{ready, method, updated_at, total, genres, points, labels, transitions}`. `points` — `[track_id, x, y, genre, neighbour_ids…]`, `labels` — кластеры настроения, `transitions` — `[from_id, to_id, count]`. Пока воркер не посчитал UMAP, `ready` ложный |
-| GET | `/api/artists` | `{artists, count}`. `?limit=` до 500 |
-| GET | `/api/albums` | `{albums, count}`. `?limit=` до 500 |
+| GET | `/api/artists` | `{artists, count, total}`. `?limit=` до 1000, `?offset=`, `?sort=name\|tracks\|random` (+`?seed=`), `?q=` — поиск по имени |
+| GET | `/api/albums` | `{albums, count, total}`. `?limit=` до 1000, `?offset=`, `?sort=album\|artist\|tracks\|random` (+`?seed=`), `?q=` — поиск по альбому/артисту, `?game=1` — только саундтреки игр |
 | GET | `/api/tracks/{id}` | трек и `passport`. Нет трека — `404` |
 | GET | `/api/tracks/{id}/lyrics` | текст, если он уже лежит в базе |
 | GET | `/api/stream/{id}` | файл, с `Range`. `?q=mobile\|aac\|mp3` или `?fmt=` — мобильный транскод |

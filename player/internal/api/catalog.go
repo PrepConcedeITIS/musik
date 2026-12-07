@@ -2,7 +2,9 @@ package api
 
 import (
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/torwin-job/musik/player/internal/library"
 )
@@ -16,9 +18,30 @@ func artworkURL(id int64, has bool) string {
 
 func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 	groups := library.GroupArtists(s.Idx)
-	if limit := queryLimit(r, 0, 500); limit > 0 && len(groups) > limit {
-		groups = groups[:limit]
+	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if search != "" {
+		filtered := make([]library.ArtistGroup, 0, len(groups))
+		for _, g := range groups {
+			if strings.Contains(strings.ToLower(g.Artist), search) {
+				filtered = append(filtered, g)
+			}
+		}
+		groups = filtered
 	}
+	switch strings.TrimSpace(r.URL.Query().Get("sort")) {
+	case "name":
+		sort.SliceStable(groups, func(i, j int) bool {
+			return lowerFold(groups[i].Artist) < lowerFold(groups[j].Artist)
+		})
+	case "random":
+		shuffleSeeded(groups, queryInt(r, "seed", 0))
+		// anything else keeps the default "most tracks first" order
+	}
+	total := int64(len(groups))
+	limit := queryLimit(r, 0, 1000)
+	offset := queryInt(r, "offset", 0)
+	start, end := paginate(total, offset, limit)
+	groups = groups[start:end]
 	type row struct {
 		Artist       string `json:"artist"`
 		Tracks       int    `json:"tracks"`
@@ -32,14 +55,55 @@ func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 			Artwork: artworkURL(g.CoverTrackID, g.HasArtwork),
 		})
 	}
-	writeJSON(w, map[string]any{"artists": out, "count": len(out)})
+	writeJSON(w, map[string]any{"artists": out, "count": len(out), "total": total})
 }
 
 func (s *Server) handleAlbums(w http.ResponseWriter, r *http.Request) {
 	groups := library.GroupAlbums(s.Idx)
-	if limit := queryLimit(r, 0, 500); limit > 0 && len(groups) > limit {
-		groups = groups[:limit]
+	if queryFlag(r, "game") {
+		filtered := make([]library.AlbumGroup, 0, len(groups))
+		for _, g := range groups {
+			if g.Game {
+				filtered = append(filtered, g)
+			}
+		}
+		groups = filtered
 	}
+	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if search != "" {
+		filtered := make([]library.AlbumGroup, 0, len(groups))
+		for _, g := range groups {
+			if strings.Contains(strings.ToLower(g.Album), search) ||
+				strings.Contains(strings.ToLower(g.Artist), search) {
+				filtered = append(filtered, g)
+			}
+		}
+		groups = filtered
+	}
+	switch strings.TrimSpace(r.URL.Query().Get("sort")) {
+	case "album":
+		sort.SliceStable(groups, func(i, j int) bool {
+			if lowerFold(groups[i].Album) != lowerFold(groups[j].Album) {
+				return lowerFold(groups[i].Album) < lowerFold(groups[j].Album)
+			}
+			return lowerFold(groups[i].Artist) < lowerFold(groups[j].Artist)
+		})
+	case "artist":
+		sort.SliceStable(groups, func(i, j int) bool {
+			if lowerFold(groups[i].Artist) != lowerFold(groups[j].Artist) {
+				return lowerFold(groups[i].Artist) < lowerFold(groups[j].Artist)
+			}
+			return lowerFold(groups[i].Album) < lowerFold(groups[j].Album)
+		})
+	case "random":
+		shuffleSeeded(groups, queryInt(r, "seed", 0))
+		// anything else keeps the default "most tracks first" order
+	}
+	total := int64(len(groups))
+	limit := queryLimit(r, 0, 1000)
+	offset := queryInt(r, "offset", 0)
+	start, end := paginate(total, offset, limit)
+	groups = groups[start:end]
 	type row struct {
 		Artist       string `json:"artist"`
 		Album        string `json:"album"`
@@ -56,7 +120,7 @@ func (s *Server) handleAlbums(w http.ResponseWriter, r *http.Request) {
 			Game:    g.Game,
 		})
 	}
-	writeJSON(w, map[string]any{"albums": out, "count": len(out)})
+	writeJSON(w, map[string]any{"albums": out, "count": len(out), "total": total})
 }
 
 func (s *Server) handleTrack(w http.ResponseWriter, r *http.Request) {

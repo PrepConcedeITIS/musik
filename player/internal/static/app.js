@@ -69,6 +69,15 @@ let libTab = "tracks";
 let libArtist = null; // artist page open inside the "artists" tab
 let libAlbum = null; // album detail open inside the "albums" tab
 let libSort = "artist";
+// Server-side paging state for the library view (see loadLibPage below).
+let libPageSize = 100;
+let libOffset = 0; // items of the current query already on screen
+let libTotal = 0; // total matches for the current query (0 = unknown)
+let libFetched = 0; // items fetched for the current query, before client merges
+let libItems = []; // items of the current query
+let libLoading = false;
+let libReqSeq = 0; // drops stale page responses
+let libRandomSeed = 0; // seed of the current "случайные" session
 let plAddTab = "tracks";
 let plAddSort = "artist";
 let libTimer = null;
@@ -968,7 +977,7 @@ function sortAlbums(list, sort) {
   return out;
 }
 
-function catalogSortOptions(tab) {
+function catalogSortOptions(tab, withRandom = false) {
   if (tab === "artist-page") {
     return [
       ["album", "по альбому"],
@@ -979,19 +988,23 @@ function catalogSortOptions(tab) {
     ];
   }
   if (tab === "artists") {
-    return [
+    const opts = [
       ["name", "по имени"],
       ["tracks", "у кого больше песен"],
     ];
+    if (withRandom) opts.push(["random", "случайные"]);
+    return opts;
   }
   if (tab === "albums") {
-    return [
+    const opts = [
       ["album", "по альбому"],
       ["artist", "по артисту"],
       ["tracks", "по числу песен"],
     ];
+    if (withRandom) opts.push(["random", "случайные"]);
+    return opts;
   }
-  return [
+  const opts = [
     ["artist", "по артисту"],
     ["title", "по песне"],
     ["album", "по альбому"],
@@ -999,11 +1012,13 @@ function catalogSortOptions(tab) {
     ["stale", "давно не играло"],
     ["never", "ни разу"],
   ];
+  if (withRandom) opts.push(["random", "случайные"]);
+  return opts;
 }
 
-function fillSortSelect(el, tab, current) {
+function fillSortSelect(el, tab, current, withRandom = false) {
   if (!el) return current;
-  const opts = catalogSortOptions(tab);
+  const opts = catalogSortOptions(tab, withRandom);
   const allowed = new Set(opts.map((o) => o[0]));
   const value = allowed.has(current) ? current : opts[0][0];
   el.innerHTML = opts.map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
@@ -1232,8 +1247,56 @@ function updateMini(track) {
   }
   mini.hidden = false;
   $("mini-title").textContent = track.title || "—";
-  $("mini-artist").textContent = track.artist || "";
-  setCoverImg($("mini-art-img"), track.artwork ? thumbURL(track.artwork, 96) : "", $("mini-art"));
+  // The artist · album line doubles as navigation, like on the now-playing
+  // page: every collaborator and the album open their library pages. The
+  // links are spans (not buttons) because the mini sits inside a <button>.
+  const el = $("mini-artist");
+  const artists = trackArtists(track);
+  const album = String(track.album || "").trim();
+  const parts = [];
+  artists.forEach((name, i) => {
+    if (i > 0) parts.push('<span class="mini-sep"> · </span>');
+    parts.push(
+      `<span class="mini-link" role="link" tabindex="0" data-mini-artist="${i}" title="Открыть артиста в библиотеке">${escapeHtml(name)}</span>`
+    );
+  });
+  if (album) {
+    if (parts.length) parts.push('<span class="mini-sep"> · </span>');
+    parts.push(
+      `<span class="mini-link" role="link" tabindex="0" data-mini-album="1" title="Открыть альбом в библиотеке">${escapeHtml(album)}</span>`
+    );
+  }
+  el.innerHTML = parts.join("");
+  const activate = (fn) => (e) => {
+    // Keep the click from reaching #mini-open: the whole mini is one button.
+    e.stopPropagation();
+    if (e.type === "click") e.preventDefault();
+    fn();
+  };
+  el.querySelectorAll("[data-mini-artist]").forEach((sp) => {
+    sp.onclick = activate(() => {
+      const name = artists[Number(sp.dataset.miniArtist)];
+      if (name) openArtist(name);
+    });
+    sp.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        sp.click();
+      }
+    };
+  });
+  const albumLink = el.querySelector("[data-mini-album]");
+  if (albumLink) {
+    albumLink.onclick = activate(() => openAlbum(albumOwner(track), album));
+    albumLink.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        albumLink.click();
+      }
+    };
+  }
 }
 
 function applyPlayPayload(data, { autoplay = true } = {}) {
@@ -1307,6 +1370,7 @@ function renderNow(track, { autoplay = true, startAt = 0, listened = 0, announce
     $("artist").textContent = "или трек в библиотеке";
     art.classList.remove("has-art");
     setCoverImg($("art-img"), "", art);
+    closeArtModal();
     setNowSource("");
     updateMini(null);
     updateMediaSession(null);
@@ -1323,6 +1387,7 @@ function renderNow(track, { autoplay = true, startAt = 0, listened = 0, announce
   } else {
     setCoverImg($("art-img"), "", art);
   }
+  if (!track.artwork) closeArtModal();
   updateMini(track);
   renderWhy(track);
   applyCoverAccent(track);
@@ -1876,6 +1941,20 @@ function updateQueueOpenButton() {
   if (!btn) return;
   btn.hidden = currentQueue.length === 0;
   btn.textContent = queueKind === "playlist" ? "Список" : "Дальше в радио";
+}
+
+// The now-playing cover opens as a modal: the stage art is capped by the
+// layout, the full-size artwork deserves the whole screen.
+function openArtModal() {
+  const modal = $("art-modal");
+  if (!modal || !current?.artwork) return;
+  $("art-modal-img").src = thumbURL(current.artwork, 1200);
+  modal.hidden = false;
+}
+
+function closeArtModal() {
+  const modal = $("art-modal");
+  if (modal) modal.hidden = true;
 }
 
 function openQueueModal() {
@@ -2461,7 +2540,6 @@ async function loadHomeCatalog() {
   wireAllShelves();
   loadHomeFavorites().catch(console.error);
   loadSimilarRecs().catch(console.error);
-  ensureLibrary().catch(console.error);
 }
 
 async function loadGamesShelf() {
@@ -3207,7 +3285,11 @@ function mapIslands(d) {
 }
 
 async function loadLibraryMap() {
-  libMap.loading ||= api("/api/library/map")
+  // The map joins per-profile plays/clusters from the full catalog, so make
+  // sure the lazy library cache is filled before joining.
+  libMap.loading ||= ensureLibrary()
+    .catch(() => {})
+    .then(() => api("/api/library/map"))
     .then((d) => {
       libMap.data = prepareMap(d);
       joinMapProfile(libMap.data);
@@ -4280,179 +4362,312 @@ function setLibTab(tab) {
             ? "Поиск в избранном…"
             : "Артист, трек, альбом…";
   }
-  libSort = fillSortSelect($("lib-sort"), tab === "games" ? "albums" : tab === "artists" && libArtist ? "artist-page" : tab, libSort);
-  renderLib(ph?.value || "");
+  libSort = fillSortSelect($("lib-sort"), tab === "games" ? "albums" : tab === "artists" && libArtist ? "artist-page" : tab, libSort, true);
+  if (ph) {
+    // "Случайные" shuffles the whole catalog on the server; search would
+    // fight it, so it is cleared and disabled while random is on.
+    ph.disabled = libSort === "random";
+    ph.value = libSort === "random" ? "" : ph.value;
+  }
+  renderLib();
   pushNavState();
 }
 
 async function loadLibrary() {
-  if (!gameAlbumKeys.size) await loadGameAlbumKeys().catch(() => {});
-  library = await api("/api/library");
   await Promise.all([loadFavorites(), loadArtistPhotos()]);
-  const { artists, albums } = groupCatalog(library);
-  libCountText = `${library.length} треков · ${artists.length} артистов · ${albums.length} альбомов · ${favoriteIds.size} в любимых`;
-  $("lib-count").textContent = libCountText;
   setLibTab(libTab);
 }
 
-function renderLib(q) {
-  const qq = q.trim().toLowerCase();
+// ---------- Library: server-side paging ----------
+// The library view does not download the whole catalog anymore: every tab
+// fetches one page at a time (limit/offset), and the server does the
+// sorting, the search and the seeded "случайные" order. `library` stays a
+// lazily filled cache for the features that genuinely need everything (the
+// map, the playlist browser, album deletion) — see ensureLibrary.
+
+function libNewSeed() {
+  return Math.floor(Math.random() * 2147483647) + 1;
+}
+
+function libIsArtistPage() {
+  return libTab === "artists" && !!libArtist;
+}
+
+function libIsAlbumPage() {
+  return libTab === "albums" && !!libAlbum;
+}
+
+async function libFetch(url) {
+  const res = await fetch(url, { credentials: "same-origin", headers: csrfHeaders() });
+  if (res.status === 401) {
+    showLogin("Нужен вход");
+    throw new Error("unauthorized");
+  }
+  if (!res.ok) throw new Error(res.statusText || "не удалось загрузить");
+  let total = null;
+  const hdr = res.headers.get("X-Total-Count");
+  if (hdr !== null && hdr !== "" && Number.isFinite(Number(hdr))) total = Number(hdr);
+  const data = await res.json();
+  if (data && !Array.isArray(data) && Number.isFinite(data.total)) total = data.total;
+  return { data, total };
+}
+
+const LIB_TRACK_SORTS = new Set(["artist", "title", "album", "plays", "stale", "never"]);
+
+// One page URL for the current tab, sort, search and random seed.
+function libPageUrl(offset) {
+  const p = new URLSearchParams();
+  p.set("limit", String(libPageSize));
+  if (offset > 0) p.set("offset", String(offset));
+  const random = libSort === "random";
+  const q = random ? "" : (($("lib-filter")?.value || "").trim());
+  if (q) p.set("q", q);
+  if (random) p.set("seed", String(libRandomSeed));
+  if (libIsArtistPage()) {
+    p.set("artist", libArtist);
+    p.set("sort", LIB_TRACK_SORTS.has(libSort) ? libSort : "artist");
+  } else if (libIsAlbumPage()) {
+    if (libAlbum.artist) p.set("artist", libAlbum.artist);
+    p.set("album", libAlbum.album);
+    p.set("sort", LIB_TRACK_SORTS.has(libSort) ? libSort : "artist");
+  } else if (libTab === "favorites") {
+    p.set("fav", "1");
+    p.set("sort", libSort);
+  } else if (libTab === "games") {
+    p.set("game", "1");
+    p.set("sort", libSort);
+  } else {
+    p.set("sort", libSort); // tracks
+  }
+  return p.toString();
+}
+
+function libEndpoint() {
+  if (libIsArtistPage() || libIsAlbumPage()) return "/api/library?";
+  if (libTab === "artists") return "/api/artists?";
+  if (libTab === "albums" || libTab === "games") return "/api/albums?";
+  return "/api/library?";
+}
+
+function libSetCount(text) {
+  libCountText = text;
+  const el = $("lib-count");
+  if (el) el.textContent = text;
+}
+
+function libShownLabel(one, few, many) {
+  if (!libTotal) return "";
+  if (libItems.length >= libTotal) return `${libTotal} ${ruPlural(libTotal, one, few, many)}`;
+  return `${libItems.length} из ${libTotal} ${many}`;
+}
+
+function setLibMore() {
+  const btn = $("lib-more");
+  if (!btn) return;
+  const show = !libLoading && libFetched > 0 && libFetched < libTotal;
+  btn.hidden = !show;
+  if (btn.parentElement && btn.parentElement.classList.contains("lib-more-row")) {
+    btn.parentElement.hidden = !show;
+  }
+}
+
+function libEmptyListText() {
+  const q = (($("lib-filter")?.value) || "").trim();
+  if (q) return "Ничего не нашлось";
+  if (libIsArtistPage()) return "У артиста нет треков в библиотеке";
+  if (libTab === "favorites") return "Избранное пусто — жми «любимое» в плеере";
+  if (libTab === "tracks") return "Пока пусто. Добавь музыку во вкладке «Загрузка».";
+  if (libTab === "games") return "Саундтреков пока нет. Купленные в Steam и GOG подтянутся сами.";
+  return "Пусто";
+}
+
+// Fetch one page of the current library query and render it. reset=true
+// starts a new query (tab/sort/search/page-size change); otherwise the next
+// page is appended. libReqSeq drops stale responses when the user types
+// faster than the server answers.
+async function loadLibPage(reset) {
   const ul = $("lib-list");
   const grid = $("lib-grid");
   if (!ul || !grid) return;
-  const mapEl = $("lib-map");
-  if (mapEl) {
-    const onMap = libTab === "map";
-    mapEl.hidden = !onMap;
-    const tools = document.querySelector("#view-library .lib-tools");
-    if (tools) tools.style.display = onMap ? "none" : "";
-    if (onMap) {
-      ul.hidden = true;
-      grid.hidden = true;
-      $("lib-artist-head").hidden = true;
-      $("lib-album-head").hidden = true;
-      showLibraryMap();
-      return;
-    }
-    if (libCountText) $("lib-count").textContent = libCountText;
-    if (mapEl.classList.contains("is-full")) setMapFull(false);
+  const seq = ++libReqSeq;
+  if (reset) {
+    libOffset = 0;
+    libItems = [];
+    libFetched = 0;
+    libTotal = 0;
   }
-  const artistPage = libTab === "artists" && !!libArtist;
-  $("lib-artist-head").hidden = !artistPage;
-  if (artistPage) {
-    renderArtistPage(qq);
+  libLoading = true;
+  setLibMore();
+  let res;
+  try {
+    res = await libFetch(libEndpoint() + libPageUrl(libOffset));
+  } catch (err) {
+    if (seq !== libReqSeq) return;
+    libLoading = false;
+    setLibMore();
+    toast(err.message || String(err));
     return;
   }
+  if (seq !== libReqSeq) return;
+  libLoading = false;
+  // /api/library answers with a bare array; /api/artists and /api/albums
+  // wrap their page in an object.
+  const items = Array.isArray(res.data)
+    ? res.data
+    : res.data?.artists || res.data?.albums || [];
+  libFetched += items.length;
+  const append = !reset && libItems.length > 0;
+  libItems = append ? libItems.concat(items) : items;
+  if (res.total != null) libTotal = res.total;
+  else if (!append) libTotal = libFetched;
+  libOffset += items.length;
+  if (libIsArtistPage()) renderArtistPageItems(items, append);
+  else if (libIsAlbumPage()) renderAlbumPageItems(items, append);
+  else if (libTab === "tracks" || libTab === "favorites") renderLibTracks(items, append);
+  else if (libTab === "artists") renderLibArtistTiles();
+  else renderLibAlbumTiles();
+  setLibMore();
+}
 
-  const albumPage = libTab === "albums" && !!libAlbum;
-  $("lib-album-head").hidden = !albumPage;
-  if (albumPage) {
-    renderAlbumPage(qq);
+function renderLibTracks(items, append) {
+  const ul = $("lib-list");
+  const grid = $("lib-grid");
+  ul.hidden = false;
+  grid.hidden = true;
+  grid.innerHTML = "";
+  if (!append) ul.innerHTML = "";
+  if (!libItems.length) {
+    ul.innerHTML = `<li class="sub" style="padding:.8rem 0">${libEmptyListText()}</li>`;
+    libSetCount("");
     return;
   }
+  renderTrackRows(ul, items);
+  libSetCount(
+    libTab === "favorites"
+      ? libShownLabel("избранный трек", "избранных трека", "избранных треков")
+      : libShownLabel("трек", "трека", "треков")
+  );
+}
 
-  if (libTab === "tracks" || libTab === "favorites") {
-    ul.hidden = false;
-    grid.hidden = true;
-    grid.innerHTML = "";
-    ul.innerHTML = "";
-    const source =
-      libTab === "favorites" ? library.filter((t) => favoriteIds.has(t.id)) : library;
-    if (libTab === "tracks" && !source.length && !qq) {
-      ul.innerHTML =
-        '<li class="sub" style="padding:.8rem 0">Пока пусто. Добавь музыку во вкладке «Загрузка».</li>';
+function libArtistTile(a) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "lib-tile artist";
+  btn.innerHTML = `
+    ${tileArtHTML(artistPhoto(a.artist) || a.artwork, a.artist)}
+    <strong>${escapeHtml(a.artist)}</strong>
+    <span>${a.tracks} ${ruPlural(a.tracks, "трек", "трека", "треков")}</span>
+    <div class="mix-meta">
+      открыть
+      <span class="tiny tile-pl" data-act="radio">радио</span>
+      <span class="tiny tile-pl" data-act="playlist">в плейлист</span>
+    </div>`;
+  btn.onclick = async (e) => {
+    if (e.target.closest("[data-act=radio]")) {
+      e.preventDefault();
+      startRadio({ artist: a.artist }).catch((err) => toast(err.message || String(err)));
       return;
     }
-    if (libTab === "favorites" && !source.length) {
-      ul.innerHTML = '<li class="sub" style="padding:.8rem 0">Избранное пусто — жми «любимое» в плеере</li>';
+    if (e.target.closest("[data-act=playlist]")) {
+      e.preventDefault();
+      try {
+        await ensureLibrary();
+        await pickPlaylistForTracks(tracksOfArtist(a.artist).map((t) => t.id));
+      } catch (err) {
+        toast(err.message || String(err));
+      }
       return;
     }
-    renderTrackRows(
-      ul,
-      sortTracks(
-        source.filter((t) => !qq || `${t.artist} ${t.title} ${t.album}`.toLowerCase().includes(qq)),
-        libSort
-      ).slice(0, 400)
-    );
-    return;
-  }
+    // Opening an artist only shows the tracks; playback is an explicit button.
+    openArtist(a.artist);
+  };
+  return btn;
+}
 
+function renderLibArtistTiles() {
+  const ul = $("lib-list");
+  const grid = $("lib-grid");
   ul.hidden = true;
   ul.innerHTML = "";
   grid.hidden = false;
   grid.innerHTML = "";
-  const { artists, albums } = groupCatalog(library);
-
-  if (libTab === "artists") {
-    sortArtists(
-      artists.filter((a) => !qq || a.artist.toLowerCase().includes(qq)),
-      libSort
-    ).forEach((a) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "lib-tile artist";
-        btn.innerHTML = `
-          ${tileArtHTML(artistPhoto(a.artist) || a.cover, a.artist)}
-          <strong>${escapeHtml(a.artist)}</strong>
-          <span>${a.tracks} треков</span>
-          <div class="mix-meta">
-            открыть
-            <span class="tiny tile-pl" data-act="radio">радио</span>
-            <span class="tiny tile-pl" data-act="playlist">в плейлист</span>
-          </div>`;
-        btn.onclick = (e) => {
-          if (e.target.closest("[data-act=radio]")) {
-            e.preventDefault();
-            startRadio({ artist: a.artist }).catch((err) => toast(err.message || String(err)));
-            return;
-          }
-          if (e.target.closest("[data-act=playlist]")) {
-            e.preventDefault();
-            pickPlaylistForTracks(tracksOfArtist(a.artist).map((t) => t.id)).catch((err) =>
-              toast(err.message || String(err))
-            );
-            return;
-          }
-          // Opening an artist only shows the tracks; playback is an explicit button.
-          openArtist(a.artist);
-        };
-        grid.appendChild(btn);
-      });
+  if (!libItems.length) {
+    grid.innerHTML = `<p class="sub" style="padding:.8rem 0">${libEmptyListText()}</p>`;
+    libSetCount("");
     return;
   }
+  libItems.forEach((a) => grid.appendChild(libArtistTile(a)));
+  libSetCount(libShownLabel("артист", "артиста", "артистов"));
+}
 
-  const pool = libTab === "games" ? mergeGameAlbums(albums.filter(isGameAlbum)) : albums;
-  const shown = sortAlbums(
-    pool.filter((al) => !qq || `${al.artist} ${al.album}`.toLowerCase().includes(qq)),
-    libSort
+function libAlbumTile(al) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "lib-tile";
+  btn.innerHTML = `
+    ${tileArtHTML(al.cover || al.artwork, al.album)}
+    <strong>${escapeHtml(al.album)}</strong>
+    <span>${escapeHtml(al.artistLabel || al.artist)}</span>
+    <div class="mix-meta">
+      ${al.tracks} ${ruPlural(al.tracks, "трек", "трека", "треков")}
+      <span class="tiny tile-pl" data-act="radio">радио</span>
+      <span class="tiny tile-pl" data-act="playlist">в плейлист</span>
+      ${canManageLibrary() ? `<span class="tiny tile-del" data-act="delete">удалить</span>` : ""}
+    </div>`;
+  btn.onclick = async (e) => {
+    if (e.target.closest("[data-act=delete]")) {
+      e.preventDefault();
+      deleteAlbum(al.artist, al.album).catch((err) => toast(err.message || String(err)));
+      return;
+    }
+    if (e.target.closest("[data-act=radio]")) {
+      e.preventDefault();
+      startRadio({ artist: al.artist, album: al.album }).catch((err) =>
+        toast(err.message || String(err))
+      );
+      return;
+    }
+    if (e.target.closest("[data-act=playlist]")) {
+      e.preventDefault();
+      try {
+        await ensureLibrary();
+        await pickPlaylistForTracks(tracksOfAlbum(al.artist, al.album).map((t) => t.id));
+      } catch (err) {
+        toast(err.message || String(err));
+      }
+      return;
+    }
+    openAlbum(al.artist, al.album);
+  };
+  return btn;
+}
+
+function renderLibAlbumTiles() {
+  const ul = $("lib-list");
+  const grid = $("lib-grid");
+  ul.hidden = true;
+  ul.innerHTML = "";
+  grid.hidden = false;
+  grid.innerHTML = "";
+  // Soundtracks credit a different artist on almost every track, so merge
+  // them by title and one game stays one card.
+  const pool = libTab === "games" ? mergeGameAlbums(libItems) : libItems;
+  if (!pool.length) {
+    grid.innerHTML = `<p class="sub" style="padding:.8rem 0">${libEmptyListText()}</p>`;
+    libSetCount("");
+    return;
+  }
+  pool.forEach((al) => grid.appendChild(libAlbumTile(al)));
+  libSetCount(
+    libTab === "games"
+      ? `${pool.length} ${ruPlural(pool.length, "саундтрек", "саундтрека", "саундтреков")}`
+      : libShownLabel("альбом", "альбома", "альбомов")
   );
-  if (libTab === "games" && !shown.length && !qq) {
-    grid.innerHTML =
-      '<p class="sub" style="padding:.8rem 0">Саундтреков пока нет. Купленные в Steam и GOG подтянутся сами.</p>';
-    return;
-  }
-  shown.forEach((al) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "lib-tile";
-      btn.innerHTML = `
-        ${tileArtHTML(al.cover, al.album)}
-        <strong>${escapeHtml(al.album)}</strong>
-        <span>${escapeHtml(al.artistLabel || al.artist)}</span>
-        <div class="mix-meta">
-          ${al.tracks} треков
-          <span class="tiny tile-pl" data-act="radio">радио</span>
-          <span class="tiny tile-pl" data-act="playlist">в плейлист</span>
-          ${canManageLibrary() ? `<span class="tiny tile-del" data-act="delete">удалить</span>` : ""}
-        </div>`;
-      btn.onclick = (e) => {
-        if (e.target.closest("[data-act=delete]")) {
-          e.preventDefault();
-          deleteAlbum(al.artist, al.album).catch((err) => toast(err.message || String(err)));
-          return;
-        }
-        if (e.target.closest("[data-act=radio]")) {
-          e.preventDefault();
-          startRadio({ artist: al.artist, album: al.album }).catch((err) =>
-            toast(err.message || String(err))
-          );
-          return;
-        }
-        if (e.target.closest("[data-act=playlist]")) {
-          e.preventDefault();
-          pickPlaylistForTracks(tracksOfAlbum(al.artist, al.album).map((t) => t.id)).catch((err) =>
-            toast(err.message || String(err))
-          );
-          return;
-        }
-        openAlbum(al.artist, al.album);
-      };
-      grid.appendChild(btn);
-    });
 }
 
 // Artist page inside the library: header with explicit play/radio buttons and
-// the artist's tracks. Nothing starts playing until the user picks something.
+// the artist's tracks, one page at a time. Nothing starts playing until the
+// user picks something.
 function ruPlural(n, one, few, many) {
   const m10 = n % 10, m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return one;
@@ -4460,33 +4675,33 @@ function ruPlural(n, one, few, many) {
   return many;
 }
 
-function renderArtistPage(qq) {
+function renderArtistPageItems(items, append) {
   const ul = $("lib-list");
   const grid = $("lib-grid");
-  const tracks = tracksOfArtist(libArtist);
-  const albumCount = new Set(tracks.map((t) => (t.album || "").trim()).filter(Boolean)).size;
   $("lib-artist-name").textContent = libArtist;
   const photo = artistPhoto(libArtist);
   const photoBox = $("lib-artist-photo");
   photoBox.hidden = !photo;
   photoBox.innerHTML = photo ? coverImgHTML(thumbURL(photo, 256), 256, 256) : "";
-  $("lib-artist-meta").textContent = `${tracks.length} ${ruPlural(tracks.length, "трек", "трека", "треков")}${albumCount ? ` · ${albumCount} ${ruPlural(albumCount, "альбом", "альбома", "альбомов")}` : ""}`;
+  // The album count needs the whole list; show it only when every page came in.
+  const complete = libTotal > 0 && libItems.length >= libTotal;
+  const albumCount = complete
+    ? new Set(libItems.map((t) => (t.album || "").trim()).filter(Boolean)).size
+    : 0;
+  $("lib-artist-meta").textContent = libTotal
+    ? `${libTotal} ${ruPlural(libTotal, "трек", "трека", "треков")}${albumCount ? ` · ${albumCount} ${ruPlural(albumCount, "альбом", "альбома", "альбомов")}` : ""}`
+    : "";
   grid.hidden = true;
   grid.innerHTML = "";
   ul.hidden = false;
-  ul.innerHTML = "";
-  if (!tracks.length) {
-    ul.innerHTML = '<li class="sub" style="padding:.8rem 0">У артиста нет треков в библиотеке</li>';
+  if (!append) ul.innerHTML = "";
+  if (!libItems.length) {
+    ul.innerHTML = `<li class="sub" style="padding:.8rem 0">${libEmptyListText()}</li>`;
+    libSetCount("");
     return;
   }
-  renderTrackRows(
-    ul,
-    sortTracks(
-      tracks.filter((t) => !qq || `${t.title} ${t.album}`.toLowerCase().includes(qq)),
-      libSort
-    ),
-    { listName: libArtist }
-  );
+  renderTrackRows(ul, items, { listName: libArtist });
+  libSetCount(libShownLabel("трек", "трека", "треков"));
 }
 
 function openArtist(name) {
@@ -4507,29 +4722,53 @@ function openAlbum(albumArtist, albumName) {
   window.scrollTo(0, 0);
 }
 
-function renderAlbumPage(qq) {
+function renderAlbumPageItems(items, append) {
   const ul = $("lib-list");
   const grid = $("lib-grid");
-  const tracks = tracksOfAlbum(libAlbum.artist, libAlbum.album);
   $("lib-album-name").textContent = libAlbum.album;
   $("lib-album-artist").textContent = libAlbum.artist || "разные исполнители";
-  $("lib-album-meta").textContent = `${tracks.length} ${ruPlural(tracks.length, "трек", "трека", "треков")}`;
+  $("lib-album-meta").textContent = libTotal
+    ? `${libTotal} ${ruPlural(libTotal, "трек", "трека", "треков")}`
+    : "";
   grid.hidden = true;
   grid.innerHTML = "";
   ul.hidden = false;
-  ul.innerHTML = "";
-  if (!tracks.length) {
-    ul.innerHTML = '<li class="sub" style="padding:.8rem 0">В альбоме нет треков в библиотеке</li>';
+  if (!append) ul.innerHTML = "";
+  if (!libItems.length) {
+    ul.innerHTML = `<li class="sub" style="padding:.8rem 0">В альбоме нет треков в библиотеке</li>`;
+    libSetCount("");
     return;
   }
-  renderTrackRows(
-    ul,
-    sortTracks(
-      tracks.filter((t) => !qq || `${t.title}`.toLowerCase().includes(qq)),
-      libSort
-    ),
-    { listName: `${libAlbum.artist || ""} — ${libAlbum.album}` }
-  );
+  renderTrackRows(ul, items, { listName: `${libAlbum.artist || ""} — ${libAlbum.album}` });
+  libSetCount(libShownLabel("трек", "трека", "треков"));
+}
+
+function renderLib() {
+  const ul = $("lib-list");
+  const grid = $("lib-grid");
+  if (!ul || !grid) return;
+  const mapEl = $("lib-map");
+  if (mapEl) {
+    const onMap = libTab === "map";
+    mapEl.hidden = !onMap;
+    const tools = document.querySelector("#view-library .lib-tools");
+    if (tools) tools.style.display = onMap ? "none" : "";
+    if (onMap) {
+      ul.hidden = true;
+      grid.hidden = true;
+      $("lib-artist-head").hidden = true;
+      $("lib-album-head").hidden = true;
+      const more = $("lib-more");
+      if (more && more.parentElement) more.parentElement.hidden = true;
+      showLibraryMap();
+      return;
+    }
+    if (libCountText) $("lib-count").textContent = libCountText;
+    if (mapEl.classList.contains("is-full")) setMapFull(false);
+  }
+  $("lib-artist-head").hidden = !libIsArtistPage();
+  $("lib-album-head").hidden = !libIsAlbumPage();
+  loadLibPage(true);
 }
 
 // listName: when set, clicking a title plays the whole shown list starting at
@@ -4568,7 +4807,7 @@ function renderTrackRows(ul, tracks, { listName = "" } = {}) {
           if (act === "track") await playFixed({ track_id: t.id, name: t.title });
           else if (act === "fav") {
             await toggleFavorite({ type: "track", track_id: t.id }, { withLike: false });
-            renderLib($("lib-filter").value || "");
+            renderLib();
           } else if (act === "album") {
             if (!t.album) return toast("У трека нет альбома");
             await playFixed({ artist: t.artist, album: t.album });
@@ -6755,6 +6994,8 @@ async function loadPlaylists() {
 async function deleteAlbum(artist, album) {
   if (!album) return toast("Нет альбома");
   if (!canManageLibrary()) return toast("Удаление альбома доступно администратору");
+  // The confirmation counts the album's files from the cached catalog.
+  await ensureLibrary().catch(() => {});
   const tracks = albumTracksForDelete(artist, album);
   const label = artist ? `${artist} — ${album}` : album;
   const count = tracks.length
@@ -8430,8 +8671,28 @@ function wire() {
   });
   $("lib-sort").onchange = () => {
     libSort = $("lib-sort").value;
-    renderLib($("lib-filter").value || "");
+    const filter = $("lib-filter");
+    if (libSort === "random") {
+      // A new random session: a fresh seed, and the search clears — random
+      // shuffles the whole catalog, a filter on top would only fight it.
+      libRandomSeed = libNewSeed();
+      if (filter) {
+        filter.value = "";
+        filter.disabled = true;
+      }
+    } else if (filter) {
+      filter.disabled = false;
+    }
+    renderLib();
   };
+  if ($("lib-page-size")) {
+    $("lib-page-size").value = String(libPageSize);
+    $("lib-page-size").onchange = () => {
+      libPageSize = Number($("lib-page-size").value) || 100;
+      renderLib();
+    };
+  }
+  if ($("lib-more")) $("lib-more").onclick = () => loadLibPage(false);
   wireAllShelves();
   $("btn-radio").onclick = () => startRadio().catch((e) => toast(e.message || String(e)));
   if ($("btn-deezer")) {
@@ -8623,14 +8884,22 @@ function wire() {
   $("queue-modal").addEventListener("click", (e) => {
     if (e.target === $("queue-modal")) closeQueueModal();
   });
+  $("art").onclick = () => openArtModal();
+  $("art-modal-close").onclick = closeArtModal;
+  $("art-modal").addEventListener("click", (e) => {
+    if (e.target === $("art-modal")) closeArtModal();
+  });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeQueueModal();
+    if (e.key === "Escape") {
+      closeQueueModal();
+      closeArtModal();
+    }
   });
   $("btn-discover-new").onclick = () => showTips("new").catch((e) => toast(e.message || String(e)));
   $("btn-discover-old").onclick = () => showTips("old").catch((e) => toast(e.message || String(e)));
-  $("lib-filter").oninput = (e) => {
+  $("lib-filter").oninput = () => {
     clearTimeout(libTimer);
-    libTimer = setTimeout(() => renderLib(e.target.value), 120);
+    libTimer = setTimeout(() => renderLib(), 200);
   };
 
   document.addEventListener("keydown", (e) => {

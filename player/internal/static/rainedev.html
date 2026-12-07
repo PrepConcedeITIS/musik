@@ -34,7 +34,7 @@
   <title>musik · RaineDev</title>
   <link rel="stylesheet" href="/fonts.css?v=e54fa79d7a">
   <link rel="stylesheet" href="/themes/base.css">
-  <link rel="stylesheet" href="/style.css?v=auth1">
+  <link rel="stylesheet" href="/style.css?v=libpage1">
   <script>try { var savedTheme=JSON.parse(localStorage.getItem("musik_theme")||"null"); if(savedTheme&&savedTheme.id&&savedTheme.id!=="ember"&&/^[a-z][a-z0-9-]{0,31}$/.test(savedTheme.id)) document.write('<link rel="stylesheet" href="/themes/'+savedTheme.id+'.css?v=retro5">'); } catch(e) {};</script>
   <link rel="stylesheet" href="/rainedev.css?v=rainedev5">
 </head>
@@ -357,6 +357,11 @@
         <div class="lib-tools">
           <input id="lib-filter" type="search" placeholder="Трек, альбом, игра…" autocomplete="off" aria-label="Поиск по коллекции">
           <select id="lib-sort" aria-label="Сортировка"></select>
+          <select id="lib-page-size" aria-label="Сколько показывать за раз">
+            <option value="100">100</option>
+            <option value="500">500</option>
+            <option value="1000">1000</option>
+          </select>
           <button type="button" class="btn" id="btn-deezer" title="Deezer — обложки, LRCLIB — тексты. Файлы треков не скачиваются.">Обложки и тексты</button>
         </div>
         <div id="lib-artist-head" class="lib-artist-head" hidden>
@@ -393,6 +398,7 @@
         </div>
         <ul id="lib-list" class="track-list"></ul>
         <div id="lib-grid" class="lib-grid" hidden></div>
+        <div class="lib-more-row"><button type="button" class="btn" id="lib-more" hidden>Показать ещё</button></div>
         <div id="lib-map" class="lib-map" hidden>
           <div class="map-stage" id="map-stage">
             <canvas id="map-bg" aria-hidden="true"></canvas>
@@ -809,6 +815,13 @@
     </div>
   </div>
 
+  <div id="art-modal" class="art-modal" hidden>
+    <div class="art-modal-card" role="dialog" aria-modal="true" aria-label="Обложка трека">
+      <img id="art-modal-img" alt="" decoding="async" />
+      <button type="button" class="art-modal-close" id="art-modal-close" aria-label="Закрыть">×</button>
+    </div>
+  </div>
+
   <div id="pl-picker" class="pl-picker" hidden>
     <div class="pl-picker-card" role="dialog" aria-labelledby="pl-picker-title">
       <strong id="pl-picker-title">Куда добавить?</strong>
@@ -820,6 +833,6 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <script src="/rainedev.js?v=rainedev3"></script>
-  <script src="/app.js?v=switch1"></script>
+  <script src="/app.js?v=libpage1"></script>
 </body>
 </html>

@@ -4105,3 +4105,64 @@ body[data-nav="map"] .mobile-nav {
 
 
 .map-help-tight { margin-top: -2px; opacity: 0.9; }
+
+/* ---- Library paging, cover modal, mini-player entity links ---- */
+#lib-filter:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.lib-more-row {
+  display: flex;
+  justify-content: center;
+  padding: .6rem 0 1.6rem;
+}
+.lib-more-row[hidden] { display: none; }
+
+.art-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  display: grid;
+  place-items: center;
+  padding: 1.4rem;
+  background: var(--overlay);
+}
+.art-modal[hidden] { display: none; }
+.art-modal-card {
+  position: relative;
+  width: min(86vmin, 760px);
+}
+.art-modal-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.art-modal-close {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-strong);
+  color: var(--fg);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+#art.has-art { cursor: zoom-in; }
+
+.mini-link {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.mini-link:hover,
+.mini-link:focus-visible {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+.mini-sep { opacity: .6; }
