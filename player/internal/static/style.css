@@ -938,8 +938,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
   overflow-wrap: anywhere;
 }
 /* Artist/album in the now-playing view are links into the library. They keep
-   the muted colour of the line but carry a dotted underline so they read as
-   tappable on touch screens, and light up with the accent on hover/focus. */
+   the colour of the line (so they read correctly in every edition) but carry a
+   dotted underline so they look tappable on touch screens, and light up with
+   the accent on hover/focus. Collaborators are rendered one link each. */
 #artist .np-link {
   border: 0;
   background: none;
@@ -955,6 +956,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
 #artist .np-link:focus-visible {
   color: var(--accent);
   text-decoration-color: var(--accent);
+}
+#artist .np-sep {
+  opacity: .6;
 }
 .page-title { font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.05; }
 

@@ -675,14 +675,40 @@ function wireAllShelves() {
 }
 
 // Collaborator segments are parsed once at scan time and delivered by the API
-// (row.artists). The UI never re-splits a credit — it only shows what it got.
+// (row.artists); the UI shows those. It only re-splits a raw credit as a
+// fallback for payloads without segments (e.g. the now-playing track), using
+// the server's rule below so both sides agree.
+// Mirrors the server's scanner.collaborators.split_collaborators
+// (src/musik/scanner/collaborators.py) so both sides agree on the segments.
+// Only explicit separators split a credit: a slash or semicolon between names,
+// or a feat./ft. marker (with surrounding spaces, so "Fitz" is never cut).
+// "&" and the Russian "и" are deliberately NOT separators — they belong to many
+// band names ("Simon & Garfunkel", "Король и Шут"). The server splits once at
+// scan time and returns `artists`; this is the fallback for payloads that carry
+// only the raw credit (e.g. the now-playing track from trackJSON).
+const ARTIST_SEP_RE = /\s*[/;]\s*|\s+(?:feat\.?|ft\.?)\s+/i;
+function splitArtists(artist) {
+  const whole = String(artist || "").trim();
+  if (!whole) return [];
+  const parts = whole.split(ARTIST_SEP_RE).map((s) => s.trim()).filter(Boolean);
+  if (parts.length < 2) return [whole];
+  const out = [];
+  const seen = new Set();
+  for (const p of parts) {
+    const key = p.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
 function trackArtists(t) {
   const list = Array.isArray(t?.artists)
     ? t.artists.map((s) => String(s || "").trim()).filter(Boolean)
     : [];
   if (list.length) return list;
-  const raw = String(t?.artist || "").trim();
-  return raw ? [raw] : [];
+  return splitArtists(t?.artist);
 }
 
 function primaryArtist(t) {
@@ -1232,24 +1258,35 @@ function applyPlayPayload(data, { autoplay = true } = {}) {
 }
 
 // The artist · album line under the now-playing title doubles as navigation:
-// each part opens that artist's or album's page in the library. The current
-// track comes from trackJSON (artist string + optional album_artist), so
-// primaryArtist/albumOwner line up with how the library groups tracks.
+// every collaborator and the album open their library pages. The current track
+// comes from trackJSON (one raw artist credit + optional album_artist), so
+// trackArtists splits the credit with the server's rule and albumOwner lines
+// up with how the library groups albums.
 function renderNowMeta(track) {
   const el = $("artist");
   if (!el) return;
-  const artist = primaryArtist(track);
+  const artists = trackArtists(track);
   const album = String(track.album || "").trim();
   const parts = [];
-  if (artist) parts.push(`<button type="button" class="np-link" data-np="artist" title="Открыть артиста в библиотеке">${escapeHtml(artist)}</button>`);
-  if (album) parts.push(`<button type="button" class="np-link" data-np="album" title="Открыть альбом в библиотеке">${escapeHtml(album)}</button>`);
-  el.innerHTML = parts.join('<span class="np-sep"> · </span>');
-  el.querySelectorAll("[data-np]").forEach((btn) => {
+  // Each collaborator gets its own link so "A / B" or "A; feat. C" is tappable
+  // name by name, separated by the same " · " used before the album.
+  artists.forEach((name, i) => {
+    if (i > 0) parts.push('<span class="np-sep"> · </span>');
+    parts.push(`<button type="button" class="np-link" data-np-artist="${i}" title="Открыть артиста в библиотеке">${escapeHtml(name)}</button>`);
+  });
+  if (album) {
+    if (parts.length) parts.push('<span class="np-sep"> · </span>');
+    parts.push(`<button type="button" class="np-link" data-np-album="1" title="Открыть альбом в библиотеке">${escapeHtml(album)}</button>`);
+  }
+  el.innerHTML = parts.join("");
+  el.querySelectorAll("[data-np-artist]").forEach((btn) => {
     btn.onclick = () => {
-      if (btn.dataset.np === "artist") openArtist(primaryArtist(track));
-      else if (track.album) openAlbum(albumOwner(track), track.album);
+      const name = artists[Number(btn.dataset.npArtist)];
+      if (name) openArtist(name);
     };
   });
+  const albumBtn = el.querySelector("[data-np-album]");
+  if (albumBtn) albumBtn.onclick = () => openAlbum(albumOwner(track), album);
 }
 
 // autoplay=false loads the track paused (resume after reload / from another
