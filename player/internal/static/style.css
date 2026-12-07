@@ -1370,6 +1370,26 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
   opacity: .9;
 }
 
+/* Synced lyrics (LRC): one tappable line per timestamp, the active line
+   follows the audio. Unsynced lyrics keep the plain-text look above. */
+.lyrics-text.synced { white-space: normal; }
+.lyrics-text.synced .ly-line {
+  padding: .14rem .45rem;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease;
+}
+.lyrics-text.synced .ly-line:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.lyrics-text.synced .ly-line.active {
+  color: var(--accent);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
 .queue-panel, .panel {
   border: 1px solid var(--line);
   border-radius: var(--radius);

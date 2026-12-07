@@ -80,6 +80,9 @@ let unplayableRun = 0; // tracks in a row that failed to play
 let netRetryTimer = null; // pending stream reload after a dropped connection
 let stallWatchTimer = null; // watches a "playing" element whose clock froze
 let bgWasPlaying = false; // music was playing when the page went hidden
+let lyricsLines = []; // parsed LRC lines [{t, text}] of the current track
+let lyricsIndex = -1; // active synced-lyrics line, -1 = before the first line
+let lyricsScrollDone = false; // visibility of the lyrics box at the last sync
 let toastTimer = null;
 let jobPollTimer = null;
 let backgroundJobsTimer = null;
@@ -1506,14 +1509,126 @@ function setNowTab(tab) {
     b.setAttribute("aria-selected", String(on));
   });
   document.querySelectorAll("[data-np-pane]").forEach((p) => (p.hidden = p.dataset.npPane !== tab));
+  // The lyrics pane may have been opened while paused; centre the active line.
+  if (tab === "lyrics") syncLyricsToPosition($("audio")?.currentTime || 0, true);
+}
+
+// ---------- now playing: synced lyrics ----------
+
+// LRC ("[mm:ss.xx]line") into [{t, text}] sorted by time. Handles several
+// timestamps on one line (a chorus sung twice), 1-3 fractional digits and
+// plain [mm:ss] stamps. Metadata tags ([ar:…], [offset:…], anything without
+// a timestamp) are skipped. Returns [] for plain lyrics so callers can fall
+// back to the unsynced text.
+function parseLRC(text) {
+  const lines = [];
+  if (!text) return lines;
+  for (const row of String(text).split(/\r?\n/)) {
+    const stamps = [...row.matchAll(/\[(\d{1,4}):([0-5]?\d)(?:[.:](\d{1,3}))?\]/g)];
+    if (!stamps.length) continue;
+    const last = stamps[stamps.length - 1];
+    const body = row.slice(last.index + last[0].length).trim();
+    for (const st of stamps) {
+      const t = Number(st[1]) * 60 + Number(st[2]) + (st[3] ? Number("0." + st[3]) : 0);
+      if (Number.isFinite(t)) lines.push({ t: Math.max(0, t), text: body });
+    }
+  }
+  lines.sort((a, b) => a.t - b.t);
+  return lines;
+}
+
+// Last line whose timestamp has passed; -1 before the first line.
+function lyricsIndexAt(pos) {
+  let lo = 0;
+  let hi = lyricsLines.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lyricsLines[mid].t <= pos) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+function renderLyrics(el, lines) {
+  el.textContent = "";
+  el.classList.add("synced");
+  lyricsLines = lines;
+  lyricsIndex = -1;
+  lyricsScrollDone = false;
+  const frag = document.createDocumentFragment();
+  lines.forEach((ln, i) => {
+    const div = document.createElement("div");
+    div.className = "ly-line";
+    div.dataset.i = String(i);
+    div.textContent = ln.text || "\u00a0"; // empty gap lines stay scrollable
+    frag.append(div);
+  });
+  el.append(frag);
+  // Tapping a line jumps the audio there.
+  el.onclick = (e) => {
+    const div = e.target?.closest?.(".ly-line");
+    if (!div) return;
+    const ln = lyricsLines[Number(div.dataset.i)];
+    const audio = $("audio");
+    if (!ln || !audio?.src) return;
+    audio.currentTime = Math.max(0, ln.t);
+    syncLyricsToPosition(audio.currentTime, true);
+  };
+}
+
+// Highlights the line the audio is on and keeps it centred in the box.
+// While the lyrics are hidden (collapsed box, another pane tab) scrolling is
+// skipped; the next sync once they become visible re-centres. Big jumps
+// (seek, track load) move instantly, ordinary line changes glide.
+function syncLyricsToPosition(pos, force = false) {
+  if (!lyricsLines.length) return;
+  const el = $("lyrics-text");
+  if (!el) return;
+  const visible = el.getClientRects().length > 0;
+  const idx = lyricsIndexAt(pos);
+  const from = lyricsIndex;
+  const changed = idx !== from;
+  if (!changed && !force && lyricsScrollDone === visible) return;
+  if (changed) {
+    if (from >= 0 && el.children[from]) el.children[from].classList.remove("active");
+    lyricsIndex = idx;
+    if (idx >= 0 && el.children[idx]) el.children[idx].classList.add("active");
+  }
+  lyricsScrollDone = visible;
+  const div = lyricsIndex >= 0 ? el.children[lyricsIndex] : null;
+  if (!div || !visible) return;
+  const r = div.getBoundingClientRect();
+  const c = el.getBoundingClientRect();
+  const top = r.top - c.top + el.scrollTop - el.clientHeight / 2 + r.height / 2;
+  const glide = !changed || Math.abs(idx - from) <= 2;
+  el.scrollTo({ top: Math.max(0, top), behavior: glide ? "smooth" : "auto" });
+}
+
+// The original edition keeps lyrics in a <details>; recentre them when it opens.
+function wireLyricsBox() {
+  $("lyrics-box")?.addEventListener("toggle", (e) => {
+    if (e.target?.open) syncLyricsToPosition($("audio")?.currentTime || 0, true);
+  });
 }
 
 async function loadLyrics(trackId) {
   const el = $("lyrics-text");
   if (!el) return;
+  lyricsLines = [];
+  lyricsIndex = -1;
+  lyricsScrollDone = false;
+  el.classList.remove("synced");
+  el.onclick = null;
   el.textContent = "…";
   try {
     const ly = await api(`/api/tracks/${trackId}/lyrics`);
+    // A fast track change can answer out of order; never paint a stale song.
+    if (current?.id !== trackId) return;
     if (!ly || ly.status === "absent" || ly.status === "missing") {
       el.textContent = "Текста нет (musik lyrics)";
       return;
@@ -1522,8 +1637,15 @@ async function loadLyrics(trackId) {
       el.textContent = "(instrumental)";
       return;
     }
-    el.textContent = ly.plain_lyrics || ly.synced_lyrics || "—";
+    const lines = parseLRC(ly.synced_lyrics);
+    if (lines.length) {
+      renderLyrics(el, lines);
+      syncLyricsToPosition($("audio").currentTime || 0, true);
+      return;
+    }
+    el.textContent = ly.plain_lyrics || "—";
   } catch {
+    if (current?.id !== trackId) return;
     el.textContent = "не удалось загрузить";
   }
 }
@@ -5732,6 +5854,7 @@ function wireAudio() {
       $("time-cur").textContent = fmtTime(pos);
       $("time-dur").textContent = fmtTime(audio.duration);
     }
+    syncLyricsToPosition(pos);
     const now = Date.now();
     if (!audio.paused && now - lastSyncWrite > SYNC_WRITE_MS) pushPlaybackState();
     if (!audio.paused && now - lastProgressAt > 4000 && current) {
@@ -8248,6 +8371,7 @@ function wire() {
   wireUiChoice();
   wireCoverTint();
   wireMediaSession();
+  wireLyricsBox();
   document.querySelectorAll(".tab[data-view]").forEach((b) => {
     b.onclick = () => {
       if (b.dataset.libDefault) libTab = b.dataset.libDefault;
