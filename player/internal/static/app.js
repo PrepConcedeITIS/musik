@@ -77,6 +77,9 @@ let seeking = false;
 let playbackGen = 0;
 let closeEvent = null; // one event_id for track_end/skip of the track now closing
 let unplayableRun = 0; // tracks in a row that failed to play
+let netRetryTimer = null; // pending stream reload after a dropped connection
+let stallWatchTimer = null; // watches a "playing" element whose clock froze
+let bgWasPlaying = false; // music was playing when the page went hidden
 let toastTimer = null;
 let jobPollTimer = null;
 let backgroundJobsTimer = null;
@@ -1328,6 +1331,11 @@ function renderNow(track, { autoplay = true, startAt = 0, listened = 0, announce
     const gen = bumpPlayback();
     audio.dataset.trackId = String(track.id);
     delete audio.dataset.compatibleRetry;
+    delete audio.dataset.netRetry;
+    if (netRetryTimer) {
+      clearTimeout(netRetryTimer);
+      netRetryTimer = null;
+    }
     audio.dataset.retryAutoplay = String(autoplay);
     audio.dataset.gen = String(gen);
     // Only a track meant to play moves on by itself when it fails (see "error").
@@ -1523,6 +1531,97 @@ async function loadLyrics(trackId) {
 function bumpPlayback() {
   playbackGen += 1;
   return playbackGen;
+}
+
+// Backgrounding the app on Android (home button, screen off) suspends the
+// network and freezes the page, so the open stream connection dies and
+// playback stops. The stream endpoint supports Range requests, so reloading
+// the same src at the current position is the recovery: the browser
+// re-requests the file where it left off. The `r` param forces a fresh
+// connection instead of a dead cached one.
+function retryStreamSource(id, gen, resume) {
+  const audio = $("audio");
+  if (gen !== playbackGen || current?.id !== id || !audio.dataset.trackId) return;
+  const position = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  let url;
+  try {
+    url = new URL(audio.src || `/api/stream/${id}`, location.origin);
+  } catch (_) {
+    return;
+  }
+  url.searchParams.set("r", String(Date.now()));
+  audio.addEventListener("loadedmetadata", () => {
+    if (Number(audio.dataset.gen) !== gen || current?.id !== id) return;
+    if (position > 0) audio.currentTime = position;
+    lastPos = audio.currentTime;
+  }, { once: true });
+  audio.src = url.href;
+  if (resume) audio.play().then(() => setPlayIcon(true)).catch(() => {});
+}
+
+// Retries back off between attempts. While the page is hidden the timers are
+// throttled anyway, and the visibilitychange handler fires a pending retry as
+// soon as the app is back in the foreground.
+function scheduleStreamRetry(id, gen, attempts, resume) {
+  if (netRetryTimer) clearTimeout(netRetryTimer);
+  netRetryTimer = setTimeout(() => {
+    netRetryTimer = null;
+    retryStreamSource(id, gen, resume);
+  }, Math.min(1500 * attempts, 15000));
+}
+
+// Coming back from the background: Android may have frozen the page, killed
+// the stream connection (the error handler below catches that) or even the
+// renderer. Recover in order: fire a retry that was waiting while hidden,
+// reload a silently stalled element ("playing" on a dead socket, clock
+// frozen), or resume playback if music was playing when the app went away and
+// this tab still owns the playback row. The visibilitychange handler polls the
+// shared state first, so another device taking over pauses us before we get
+// here and syncOwner is false.
+function resumeAfterBackground() {
+  const audio = $("audio");
+  const wasPlaying = bgWasPlaying;
+  bgWasPlaying = false;
+  if (stallWatchTimer) {
+    clearTimeout(stallWatchTimer);
+    stallWatchTimer = null;
+  }
+  if (!current?.id || !audio?.src) return;
+  const id = current.id;
+  const gen = Number(audio.dataset.gen || 0);
+  if (netRetryTimer) {
+    // Failures so far happened in a suspended-network state; give the current
+    // track a fresh retry budget now that we are back in the foreground.
+    clearTimeout(netRetryTimer);
+    netRetryTimer = null;
+    delete audio.dataset.netRetry;
+    retryStreamSource(id, gen, audio.dataset.retryAutoplay === "true");
+    return;
+  }
+  if (audio.error) {
+    // The last attempt ran while the network was still suspended.
+    if (wasPlaying && syncOwner) {
+      delete audio.dataset.netRetry;
+      scheduleStreamRetry(id, gen, 1, audio.dataset.retryAutoplay === "true");
+    }
+    return;
+  }
+  if (!audio.paused && !audio.ended && !audio.seeking) {
+    // A frozen page can leave the element "playing" on a dead socket: no
+    // error event fires, time simply stops advancing. Watch and reload.
+    const t0 = audio.currentTime;
+    stallWatchTimer = setTimeout(() => {
+      stallWatchTimer = null;
+      if (Number(audio.dataset.gen) !== gen || current?.id !== id) return;
+      if (!audio.paused && !audio.seeking && Math.abs(audio.currentTime - t0) < 0.05) {
+        retryStreamSource(id, gen, true);
+      }
+    }, 2500);
+    return;
+  }
+  if (wasPlaying && audio.paused && !audio.ended && syncOwner) {
+    audio.play().then(() => setPlayIcon(true)).catch(() => {});
+  }
 }
 
 function trackArtURL(t) {
@@ -5594,15 +5693,24 @@ function wireSync() {
   window.addEventListener("pageshow", (e) => {
     if (e.persisted) {
       checkStaticVersion();
-      pollPlaybackState().catch(() => {});
+      pollPlaybackState()
+        .catch(() => {})
+        .then(() => resumeAfterBackground());
     }
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) pushPlaybackState({ keepalive: true });
-    else {
-      checkStaticVersion();
-      pollPlaybackState().catch(() => {});
+    if (document.hidden) {
+      bgWasPlaying = !$("audio").paused && !!current;
+      pushPlaybackState({ keepalive: true });
+      return;
     }
+    checkStaticVersion();
+    // Poll first: if another device claimed the row while we were away, the
+    // poll pauses us and clears syncOwner, so resumeAfterBackground stays out
+    // of the way instead of fighting for playback.
+    pollPlaybackState()
+      .catch(() => {})
+      .then(() => resumeAfterBackground());
   });
   window.addEventListener("focus", () => pollPlaybackState().catch(() => {}));
   // Closing the tab stops the music: save the position as paused.
@@ -5674,6 +5782,23 @@ function wireAudio() {
     // A track cued paused (resume, another device playing) is not skipped.
     if (!audio.dataset.autoplay && audio.paused) return;
     if (audio.error?.code === MediaError.MEDIA_ERR_ABORTED) return;
+    // Android suspends the network when the PWA goes to the background, so
+    // the open stream connection drops with MEDIA_ERR_NETWORK. That is
+    // transient, not an unplayable file: reload the same track at the same
+    // position (see retryStreamSource). Skipping here would walk the whole
+    // queue through dead connections and, after three "unplayable" tracks in
+    // a row, stop playback for good while the app is backgrounded.
+    if (audio.error?.code === MediaError.MEDIA_ERR_NETWORK) {
+      const attempts = Number(audio.dataset.netRetry || 0) + 1;
+      audio.dataset.netRetry = String(attempts);
+      // While hidden the network/power state is out of reach, so keep trying
+      // with a capped backoff instead of burning the budget; a visible page
+      // gets 10 attempts and then moves on to the next track.
+      if (attempts <= 10 || document.hidden) {
+        scheduleStreamRetry(id, gen, attempts, audio.dataset.retryAutoplay === "true");
+        return;
+      }
+    }
     // Some browsers cannot decode ALAC or other valid library formats.
     // Retry this impression once through the compatible stream before skipping.
     if ((audio.error?.code === MediaError.MEDIA_ERR_DECODE || audio.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)
