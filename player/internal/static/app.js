@@ -2071,7 +2071,14 @@ async function postEvent(type, extra = {}) {
     setRatingUI(null);
   } else if (data.ended) {
     setPlayIcon(false);
-    toast("Конец плейлиста");
+    // Queue exhausted (natural end or skip past the last track): keep the
+    // music going with a radio seeded from the played queue. The old
+    // "Конец плейлиста" toast is the fallback when the hand-off cannot run.
+    startQueueRadio()
+      .then((res) => {
+        if (!res) toast("Конец плейлиста");
+      })
+      .catch(() => toast("Конец плейлиста"));
   }
   if (type === "dislike") {
     if (data.ignored) toast("Уже дизлайк");
@@ -2134,6 +2141,33 @@ async function startRadio(seed) {
 async function tuneRadio(proximity) {
   if (!sessionId || !radioAnchor?.kind) return;
   return startRadio({ session_id: sessionId, proximity });
+}
+
+// The queue ran dry: hand over to a radio instead of stopping. The seed is
+// the track that just finished, and every track played in the queue was
+// already reported through track_start/track_end events, so the session
+// taste the radio builds on carries the whole queue — the continuation is
+// based on what was actually played, not a generic station.
+const AUTO_RADIO_COOLDOWN_MS = 15000;
+let queueRadioBusy = false; // hand-off in flight
+let lastAutoRadioAt = 0; // cooldown: a tiny library must not loop radio->ended->radio
+
+async function startQueueRadio() {
+  if (queueRadioBusy) return null;
+  const now = Date.now();
+  if (now - lastAutoRadioAt < AUTO_RADIO_COOLDOWN_MS) return null;
+  queueRadioBusy = true;
+  lastAutoRadioAt = now;
+  try {
+    toast("Очередь закончилась — включаю радио по этим трекам");
+    const seed = current?.id ? { track_id: current.id } : undefined;
+    return await startRadio(seed);
+  } catch (e) {
+    toast(e.message || String(e));
+    return null;
+  } finally {
+    queueRadioBusy = false;
+  }
 }
 
 function syncRadioChrome(data) {
@@ -5736,7 +5770,9 @@ async function skipTrack() {
     duration_sec: audio.duration || current?.duration || 0,
   });
   const nextId = data?.next?.id || data?.next_id;
-  if (audio.paused && (!nextId || Number(nextId) === Number(fromId))) {
+  // data.ended: the queue is empty — startQueueRadio() (fired from
+  // postEvent) takes over, so do not replay the finished track here.
+  if (audio.paused && !data?.ended && (!nextId || Number(nextId) === Number(fromId))) {
     audio.play().catch(() => {});
   }
 }
