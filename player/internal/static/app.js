@@ -1787,9 +1787,12 @@ function resumeAfterBackground() {
   }
   if (audio.error) {
     // The last attempt ran while the network was still suspended.
-    if (wasPlaying && syncOwner) {
+    // retryAutoplay is false when the user paused (the "pause" handler
+    // clears it), including pauses that happened while the page was hidden —
+    // coming back to the tab must not autostart playback in that case.
+    if (wasPlaying && syncOwner && audio.dataset.retryAutoplay === "true") {
       delete audio.dataset.netRetry;
-      scheduleStreamRetry(id, gen, 1, audio.dataset.retryAutoplay === "true");
+      scheduleStreamRetry(id, gen, 1, true);
     }
     return;
   }
@@ -1806,7 +1809,10 @@ function resumeAfterBackground() {
     }, 2500);
     return;
   }
-  if (wasPlaying && audio.paused && !audio.ended && syncOwner) {
+  // Resume only if the track was still meant to play: an explicit pause
+  // (before or while the tab was in the background) sets retryAutoplay to
+  // "false", so reopening/switching to a paused player tab never autostarts.
+  if (wasPlaying && audio.paused && !audio.ended && syncOwner && audio.dataset.retryAutoplay === "true") {
     audio.play().then(() => setPlayIcon(true)).catch(() => {});
   }
 }
@@ -5743,6 +5749,26 @@ function savedVolume(key, fallback) {
   return Math.max(0, Math.min(1, n));
 }
 
+// Mobile detection for the volume default. userAgentData.mobile is the
+// Client Hints answer; the UA string carries the same data the server sees
+// in the request User-Agent header, so it is the fallback. iPadOS Safari
+// reports a desktop UA — touch points + a coarse pointer give it away.
+function isMobileClient() {
+  const hints = navigator.userAgentData;
+  if (hints && typeof hints.mobile === "boolean") return hints.mobile;
+  const ua = navigator.userAgent || "";
+  if (/Android|iPhone|iPod|Windows Phone|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua)) return true;
+  return (navigator.maxTouchPoints || 0) > 1 && window.matchMedia?.("(pointer: coarse)")?.matches === true;
+}
+
+// Phones/tablets get full volume on start: the volume sliders are hidden on
+// small screens, and an installed PWA on a small screen counts as mobile too
+// (standalone display + phone-sized viewport).
+function wantsMaxVolume() {
+  if (isMobileClient()) return true;
+  return standaloneMode() && window.matchMedia?.("(max-width: 820px)")?.matches === true;
+}
+
 function setVolume(level) {
   const audio = $("audio");
   const value = Math.max(0, Math.min(1, Number(level) || 0));
@@ -8874,7 +8900,7 @@ function wire() {
     backTrack().catch((e2) => toast(e2.message || String(e2)));
   };
   volumeOn = savedVolume("musik_volume_on", 1) || 1;
-  setVolume(savedVolume("musik_volume", 1));
+  setVolume(wantsMaxVolume() ? 1 : savedVolume("musik_volume", 1));
   $("volume").oninput = () => setVolume($("volume").value);
   $("mini-volume").oninput = () => setVolume($("mini-volume").value);
   $("btn-mute").onclick = toggleMute;
@@ -8939,35 +8965,38 @@ async function bootApp() {
 // install the app there.
 let installPromptEvent = null;
 
+// Remembered install-banner answer ("accepted" / "dismissed") so the banner
+// does not nag on every opening. Stored per browser profile in localStorage.
+const PWA_INSTALL_KEY = "musik_pwa_install";
+
+function installChoice() {
+  try {
+    return localStorage.getItem(PWA_INSTALL_KEY) || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function rememberInstallChoice(choice) {
+  try {
+    localStorage.setItem(PWA_INSTALL_KEY, choice);
+  } catch (_) {}
+}
+
 function standaloneMode() {
   return window.matchMedia?.("(display-mode: standalone)")?.matches === true || navigator.standalone === true;
 }
 
 function showInstallBanner() {
-  if (standaloneMode() || document.getElementById("install-banner")) return;
+  // Standalone (already installed) or an answer was already given: stay quiet.
+  if (standaloneMode() || installChoice() || document.getElementById("install-banner")) return;
   const bar = document.createElement("div");
   bar.id = "install-banner";
-  bar.style.cssText = [
-    "position:fixed",
-    "left:50%",
-    "transform:translateX(-50%)",
-    "bottom:calc(5.4rem + env(safe-area-inset-bottom))",
-    "z-index:40",
-    "width:min(740px, calc(100% - 1.4rem))",
-    "display:flex",
-    "align-items:center",
-    "gap:.6rem",
-    "padding:.55rem .65rem .55rem .9rem",
-    "border-radius:var(--radius, 18px)",
-    "border:1px solid var(--line, rgba(255,255,255,.14))",
-    "background:var(--surface-strong, #221a14)",
-    "box-shadow:0 18px 50px rgba(0,0,0,.5)",
-    "backdrop-filter:blur(14px)",
-  ].join(";");
+  bar.className = "install-banner";
   bar.innerHTML = `
-    <span style="flex:1;min-width:0">Установить musik как приложение?</span>
-    <button type="button" class="btn primary" id="install-now" style="flex:0 0 auto">Установить</button>
-    <button type="button" class="btn quiet" id="install-later" style="flex:0 0 auto">Позже</button>`;
+    <span class="install-banner-text">Установить musik как приложение?</span>
+    <button type="button" class="btn primary" id="install-now">Установить</button>
+    <button type="button" class="btn quiet" id="install-later">Позже</button>`;
   document.body.append(bar);
   $("install-now").onclick = async () => {
     const evt = installPromptEvent;
@@ -8976,10 +9005,14 @@ function showInstallBanner() {
     installPromptEvent = null;
     try {
       await evt.prompt();
-      await evt.userChoice;
+      const choice = await evt.userChoice;
+      rememberInstallChoice(choice?.outcome === "accepted" ? "accepted" : "dismissed");
     } catch (_) {}
   };
-  $("install-later").onclick = () => bar.remove();
+  $("install-later").onclick = () => {
+    rememberInstallChoice("dismissed");
+    bar.remove();
+  };
 }
 
 function wirePwa() {
@@ -8995,6 +9028,7 @@ function wirePwa() {
   });
   window.addEventListener("appinstalled", () => {
     installPromptEvent = null;
+    rememberInstallChoice("accepted");
     document.getElementById("install-banner")?.remove();
   });
 }

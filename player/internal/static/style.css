@@ -5,7 +5,12 @@ html {
   min-height: 100%;
   background: var(--bg);
   scroll-behavior: smooth;
+  /* Stop mobile browsers (esp. landscape phones) from inflating font sizes. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
+/* Tap targets respond immediately; kills the double-tap-zoom delay on phones. */
+button, a, input, select, textarea { touch-action: manipulation; }
 body { margin: 0; min-height: 100%; overflow-x: hidden; }
 body {
   color: var(--fg);
@@ -2480,6 +2485,7 @@ body.locked .mini-player { visibility: hidden; pointer-events: none; }
 .queue-modal-card {
   width: min(560px, 100%);
   max-height: min(80vh, 680px);
+  max-height: min(80dvh, 680px);
   display: flex;
   flex-direction: column;
   gap: .55rem;
@@ -2509,6 +2515,15 @@ body.locked .mini-player { visibility: hidden; pointer-events: none; }
   .pl-create-row { flex-direction: column; }
   .lib-tools { flex-direction: column; }
   .lib-tools select, .lib-tools .btn { min-width: 0; width: 100%; }
+  /* Queue modal goes edge-to-edge above the bottom dock, inside the safe area. */
+  .queue-modal {
+    padding: .7rem;
+    padding-bottom: calc(4.8rem + env(safe-area-inset-bottom));
+  }
+  .queue-modal-card {
+    width: 100%;
+    max-height: calc(100dvh - 6rem);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4166,3 +4181,45 @@ body[data-nav="map"] .mobile-nav {
   text-decoration-color: var(--accent);
 }
 .mini-sep { opacity: .6; }
+
+/* ---- PWA install banner (built by wirePwa in app.js) ----
+   Shared by all three editions; theme tokens keep it on-palette. The user's
+   answer (accept/dismiss) is remembered in localStorage, so the banner only
+   appears until they reply. */
+.install-banner {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(5.4rem + env(safe-area-inset-bottom));
+  z-index: 45;
+  width: min(740px, calc(100% - 1.4rem));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+  padding: .55rem .65rem .55rem .9rem;
+  border-radius: var(--radius, 18px);
+  border: 1px solid var(--line, rgba(255, 255, 255, .14));
+  background: var(--surface-strong, #221a14);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+  backdrop-filter: blur(14px);
+}
+.install-banner-text { flex: 1 1 12rem; min-width: 0; font-size: .92rem; }
+.install-banner .btn { flex: 0 0 auto; min-height: 40px; }
+
+/* Narrow phones: the question takes its own line and the two buttons split
+   the row underneath, inside the safe area. */
+@media (max-width: 480px) {
+  .install-banner {
+    bottom: calc(5rem + env(safe-area-inset-bottom));
+    padding: .6rem .7rem;
+  }
+  .install-banner-text { flex: 1 1 100%; }
+  .install-banner .btn { flex: 1 1 0; justify-content: center; }
+}
+
+/* Coarse pointers get a bigger floating target: the cover-modal close
+   button hangs outside the card and is easy to miss with a finger. */
+@media (pointer: coarse) {
+  .art-modal-close { width: 44px; height: 44px; top: -20px; right: -8px; }
+}
