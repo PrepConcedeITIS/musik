@@ -1197,44 +1197,74 @@ function updatePositionState() {
   } catch (_) {}
 }
 
+// Chrome's media control center (toolbar media panel, OS media keys, lock
+// screen) drives the player through these Media Session action handlers:
+// "nexttrack"/"previoustrack" are the forward/backward buttons and skip or
+// go back a track exactly like the in-app ⏭/⏮ buttons. Registering them is
+// what activates those buttons; failures are logged instead of swallowed so
+// a dead control can be diagnosed from the console.
 function wireMediaSession() {
   if (!("mediaSession" in navigator)) return;
   const ms = navigator.mediaSession;
-  const guard = (fn) => (...args) => {
+  const guard = (action, fn) => (...args) => {
     try {
       const r = fn(...args);
-      if (r && r.catch) r.catch(() => {});
-    } catch (_) {}
+      if (r && r.catch) r.catch((e) => console.warn("mediaSession", action, e));
+    } catch (e) {
+      console.warn("mediaSession", action, e);
+    }
   };
   const set = (action, fn) => {
     try {
-      ms.setActionHandler(action, guard(fn));
-    } catch (_) {}
+      ms.setActionHandler(action, guard(action, fn));
+    } catch (e) {
+      console.warn("mediaSession", action, e);
+    }
   };
-  set("play", () => {
-    if ($("audio").paused) togglePlay();
-  });
-  set("pause", () => {
-    if (!$("audio").paused) togglePlay();
-  });
-  set("previoustrack", () => backTrack());
-  set("nexttrack", () => skipTrack());
-  set("seekto", (d) => {
-    const audio = $("audio");
-    if (!d || typeof d.seekTime !== "number" || !Number.isFinite(d.seekTime)) return;
-    const t = Math.max(0, Math.min(d.seekTime, audio.duration || d.seekTime));
-    if (d.fastSeek && typeof audio.fastSeek === "function") audio.fastSeek(t);
-    else audio.currentTime = t;
-    updatePositionState();
-  });
-  set("seekbackward", (d) => {
-    const audio = $("audio");
-    audio.currentTime = Math.max(0, audio.currentTime - ((d && d.seekOffset) || 10));
-  });
-  set("seekforward", (d) => {
-    const audio = $("audio");
-    const step = (d && d.seekOffset) || 10;
-    audio.currentTime = Math.min(audio.duration || audio.currentTime + step, audio.currentTime + step);
+  const registerHandlers = () => {
+    set("play", () => {
+      if ($("audio").paused) togglePlay();
+    });
+    set("pause", () => {
+      if (!$("audio").paused) togglePlay();
+    });
+    // Forward/backward buttons: skip to the next track / go back to the
+    // previous one (backTrack restarts the current track once it is more
+    // than 3 s in, the standard media-remote behaviour). Nothing to skip
+    // when no track is loaded.
+    set("previoustrack", () => (current ? backTrack() : undefined));
+    set("nexttrack", () => (current ? skipTrack() : undefined));
+    set("seekto", (d) => {
+      const audio = $("audio");
+      if (!d || typeof d.seekTime !== "number" || !Number.isFinite(d.seekTime)) return;
+      const t = Math.max(0, Math.min(d.seekTime, audio.duration || d.seekTime));
+      if (d.fastSeek && typeof audio.fastSeek === "function") audio.fastSeek(t);
+      else audio.currentTime = t;
+      updatePositionState();
+    });
+    set("seekbackward", (d) => {
+      const audio = $("audio");
+      audio.currentTime = Math.max(0, audio.currentTime - ((d && d.seekOffset) || 10));
+    });
+    set("seekforward", (d) => {
+      const audio = $("audio");
+      const step = (d && d.seekOffset) || 10;
+      audio.currentTime = Math.min(audio.duration || audio.currentTime + step, audio.currentTime + step);
+    });
+  };
+  registerHandlers();
+  // Android can suspend and restore a PWA (or the tab can sit in the
+  // background for days). Re-assert the handlers and refresh the metadata
+  // when the page comes back so the OS controls keep working instead of
+  // going stale against a session the system forgot. setActionHandler is
+  // idempotent, so re-registering is cheap.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    try {
+      registerHandlers();
+      updateMediaSession(current);
+      updatePositionState();
+    } catch (_) {}
   });
 }
 
@@ -5785,6 +5815,17 @@ function savedVolume(key, fallback) {
   return Math.max(0, Math.min(1, n));
 }
 
+// The installed PWA (standalone display) keeps its volume under its own keys:
+// on Android the app and ordinary Chrome tabs share one localStorage origin,
+// so without separate keys a level/mute change in one shell would leak into
+// the other. (On iOS the standalone PWA already has its own storage
+// partition; the separate keys simply make the split explicit everywhere.)
+function volumeKeys() {
+  return standaloneMode()
+    ? { level: "musik_volume_pwa", on: "musik_volume_pwa_on" }
+    : { level: "musik_volume", on: "musik_volume_on" };
+}
+
 // Mobile detection for the volume default. userAgentData.mobile is the
 // Client Hints answer; the UA string carries the same data the server sees
 // in the request User-Agent header, so it is the fallback. iPadOS Safari
@@ -5820,10 +5861,11 @@ function setVolume(level) {
     mute.textContent = value <= 0.001 ? "тихо" : "звук";
     mute.title = value <= 0.001 ? "Включить звук" : "Выключить звук";
   }
-  localStorage.setItem("musik_volume", String(value));
+  const keys = volumeKeys();
+  localStorage.setItem(keys.level, String(value));
   if (value > 0.001) {
     volumeOn = value;
-    localStorage.setItem("musik_volume_on", String(value));
+    localStorage.setItem(keys.on, String(value));
   }
 }
 
@@ -8935,8 +8977,18 @@ function wire() {
     e.stopPropagation();
     backTrack().catch((e2) => toast(e2.message || String(e2)));
   };
-  volumeOn = savedVolume("musik_volume_on", 1) || 1;
-  setVolume(wantsMaxVolume() ? 1 : savedVolume("musik_volume", 1));
+  // First start of a shell with its own keys (the PWA right after this
+  // change, on Android where storage is shared): seed it from the existing
+  // level so it opens where the user left it, then diverges from the tab.
+  const vk = volumeKeys();
+  if (vk.level !== "musik_volume" && localStorage.getItem(vk.level) === null) {
+    const legacy = localStorage.getItem("musik_volume");
+    if (legacy !== null) localStorage.setItem(vk.level, legacy);
+    const legacyOn = localStorage.getItem("musik_volume_on");
+    if (legacyOn !== null) localStorage.setItem(vk.on, legacyOn);
+  }
+  volumeOn = savedVolume(vk.on, 1) || 1;
+  setVolume(wantsMaxVolume() ? 1 : savedVolume(vk.level, 1));
   $("volume").oninput = () => setVolume($("volume").value);
   $("mini-volume").oninput = () => setVolume($("mini-volume").value);
   $("btn-mute").onclick = toggleMute;
