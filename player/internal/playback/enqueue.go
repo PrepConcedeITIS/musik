@@ -38,11 +38,16 @@ func (e *Engine) EnqueueTracks(sess *Session, ids []int64, next bool) int {
 	}
 	if len(sess.DailyIDs) > 0 {
 		pos := sess.DailyPos + 1
-		if !next {
+		// "end" always appends; "next" inserts right after the current track,
+		// but when the current track is the last one that is the end too. The
+		// clamp keeps pos valid even if DailyPos drifted past the list end.
+		if !next || pos > len(sess.DailyIDs) {
 			pos = len(sess.DailyIDs)
 		}
-		sess.DailyIDs = append(sess.DailyIDs, 0)
-		copy(sess.DailyIDs[pos+1:], sess.DailyIDs[pos:])
+		// Reserve one slot per item before shifting the tail right, otherwise
+		// writing more than a single track overruns the slice.
+		sess.DailyIDs = append(sess.DailyIDs, make([]int64, len(items))...)
+		copy(sess.DailyIDs[pos+len(items):], sess.DailyIDs[pos:])
 		for i, item := range items {
 			sess.DailyIDs[pos+i] = item.TrackID
 		}

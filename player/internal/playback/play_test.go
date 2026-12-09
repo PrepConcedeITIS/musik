@@ -20,6 +20,17 @@ import (
 
 func testEngine(t *testing.T) *Engine {
 	t.Helper()
+	return newTestEngine(t, []db.TrackRow{
+		{ID: 11, Title: "One", Artist: "Artist", Album: "Album", Embedding: index.Float32Bytes([]float32{1, 11}), Dim: 2},
+		{ID: 22, Title: "Two", Artist: "Artist", Album: "Album", Embedding: index.Float32Bytes([]float32{1, 22}), Dim: 2},
+		{ID: 33, Title: "Three", Artist: "Artist", Album: "Album", Embedding: index.Float32Bytes([]float32{1, 33}), Dim: 2},
+	})
+}
+
+// newTestEngine builds an Engine over a throwaway database with the given
+// index rows, for tests that need more (or different) tracks than testEngine.
+func newTestEngine(t *testing.T, rows []db.TrackRow) *Engine {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "playback-test.db")
 	databaseURL, path := testdb.Target(t, path)
 	store, err := db.OpenDatabase(databaseURL, path)
@@ -30,11 +41,6 @@ func testEngine(t *testing.T) *Engine {
 
 	cfg := config.Config{QueueSize: 6, ProfileFormingAt: 3, ProfileReadyAt: 8, ExploreRatio: 0.15}
 	idx := index.New(cfg)
-	rows := []db.TrackRow{
-		{ID: 11, Title: "One", Artist: "Artist", Album: "Album", Embedding: index.Float32Bytes([]float32{1, 11}), Dim: 2},
-		{ID: 22, Title: "Two", Artist: "Artist", Album: "Album", Embedding: index.Float32Bytes([]float32{1, 22}), Dim: 2},
-		{ID: 33, Title: "Three", Artist: "Artist", Album: "Album", Embedding: index.Float32Bytes([]float32{1, 33}), Dim: 2},
-	}
 	if err := idx.Load(rows); err != nil {
 		t.Fatal(err)
 	}

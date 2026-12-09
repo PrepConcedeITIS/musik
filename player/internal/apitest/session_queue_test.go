@@ -153,6 +153,36 @@ func TestEnqueueFixedSessionList(t *testing.T) {
 	}
 }
 
+// Regression: enqueuing several tracks with position "next" while the current
+// track is the LAST one of a fixed session panicked the player
+// (index out of range in EnqueueTracks) because only one slot was reserved.
+func TestEnqueueFixedSessionNextAtLastTrack(t *testing.T) {
+	server := openTestServer(t)
+	var out enqueueResp
+	decodeJSON(t, serve(server, jsonReq("POST", "/api/play", `{"track_ids":[11,22]}`)), &out)
+	if out.SessionID == "" {
+		t.Fatal("no session")
+	}
+
+	// Advance to the last track (22).
+	decodeJSON(t, serve(server, jsonReq("POST", "/api/events", fmt.Sprintf(
+		`{"type":"track_end","session_id":%q,"track_id":11}`, out.SessionID))), &out)
+
+	// Two tracks with "next" at the end of the list used to panic here.
+	out = enqueue(t, server, fmt.Sprintf(
+		`{"session_id":%q,"track_ids":[33,11],"position":"next"}`, out.SessionID))
+	if !out.OK || out.Added != 2 {
+		t.Fatalf("enqueue at end: %+v", out)
+	}
+	got := make([]int64, 0, len(out.Tracks))
+	for _, tr := range out.Tracks {
+		got = append(got, tr.ID)
+	}
+	if !equalIDs(got, []int64{11, 22, 33, 11}) {
+		t.Fatalf("fixed list after next-at-end = %v, want [11 22 33 11]", got)
+	}
+}
+
 func TestEnqueuePlaylistIntoQueue(t *testing.T) {
 	server := openTestServer(t)
 	var pl struct {
