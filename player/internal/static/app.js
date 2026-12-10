@@ -4954,11 +4954,13 @@ function renderTrackRows(ul, tracks, { listName = "" } = {}) {
             await toggleFavorite({ type: "track", track_id: t.id }, { withLike: false });
             renderLib();
           } else if (act === "album") {
+            // These buttons navigate, like the now-playing and mini links:
+            // they open the album/artist page instead of starting playback.
             if (!t.album) return toast("У трека нет альбома");
-            await playFixed({ artist: t.artist, album: t.album });
+            openAlbum(albumOwner(t), t.album);
           } else if (act === "artist") {
             if (!t.artist) return toast("Нет артиста");
-            await playFixed({ artist: t.artist });
+            openArtist(primaryArtist(t));
           } else if (act === "later") {
             await api("/api/later", { method: "POST", body: JSON.stringify({ track_id: t.id }) });
             toast("В «Потом»");

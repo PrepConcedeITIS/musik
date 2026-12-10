@@ -225,6 +225,86 @@ func forgottenEngine(t *testing.T) *Engine {
 	return built
 }
 
+// A track heard earlier today must not come back through radio: not as the
+// start, not in the built queue, not after an Advance.
+func TestRadioSkipsTracksPlayedToday(t *testing.T) {
+	engine := anchoredEngine(t)
+	playedToday := map[int64]bool{11: true, 12: true}
+	for id := range playedToday {
+		if _, err := engine.Store.InsertListen(id, "track_start", "radio", "earlier-session", "", nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := engine.Start("radio", nil, nil)
+	session.Lock()
+	defer session.Unlock()
+	if playedToday[session.Current] {
+		t.Fatalf("radio started on a track already played today: %d", session.Current)
+	}
+	for _, item := range session.Queue {
+		if playedToday[item.TrackID] {
+			t.Fatalf("radio queue holds a same-day play: %d", item.TrackID)
+		}
+	}
+	for i := 0; i < 6; i++ {
+		next := engine.Advance(session)
+		if next == 0 {
+			break
+		}
+		if playedToday[next] {
+			t.Fatalf("radio repeated a track played today: %d", next)
+		}
+	}
+}
+
+// The relax path exists for small libraries, but relaxing the exclude must
+// not resurrect a same-day play: the today fence stays hard.
+func TestRadioRelaxKeepsPlayedTodayFence(t *testing.T) {
+	engine := testEngine(t)
+	for _, id := range []int64{11, 22} {
+		if _, err := engine.Store.InsertListen(id, "track_start", "radio", "earlier-session", "", nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := engine.NewSession("radio")
+	session.Lock()
+	defer session.Unlock()
+	for _, id := range []int64{11, 22, 33} {
+		session.Exclude[id] = true
+	}
+
+	got := engine.PickStart(session, nil)
+	if got == 11 || got == 22 {
+		t.Fatalf("PickStart=%d, a track already played today", got)
+	}
+
+	session.Current = got
+	session.Queue = nil
+	if next := engine.Advance(session); next == 11 || next == 22 {
+		t.Fatalf("Advance=%d repeated a same-day play after relaxing the exclude", next)
+	}
+	if !session.Exclude[11] || !session.Exclude[22] {
+		t.Fatal("the today fence was dropped while relaxing the exclude")
+	}
+}
+
+// An artist/album radio whose every anchor track was heard today falls back
+// to ordinary radio instead of repeating an anchor track.
+func TestRadioAnchoredStartSkipsSameDayPlays(t *testing.T) {
+	engine := anchoredEngine(t)
+	for _, id := range []int64{11, 12} {
+		if _, err := engine.Store.InsertListen(id, "track_start", "radio", "earlier-session", "", nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := engine.Start("radio", nil, nil, RadioStart{Artist: "North"})
+	session.Lock()
+	defer session.Unlock()
+	if session.Current == 11 || session.Current == 12 {
+		t.Fatalf("artist radio repeated a same-day play: %d", session.Current)
+	}
+}
+
 func tasteVector(engine *Engine) []float32 {
 	return engine.Taste.Get()
 }

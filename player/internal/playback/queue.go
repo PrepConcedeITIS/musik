@@ -27,6 +27,26 @@ func (e *Engine) ExcludeTrack(sess *Session, trackID int64) {
 
 func (e *Engine) SeedRadioExclude(sess *Session) {
 	ids, err := e.Store.RecentTrackIDs(48, 120)
+	if err == nil {
+		for _, id := range ids {
+			e.ExcludeTrack(sess, id)
+		}
+	}
+	e.seedPlayedToday(sess)
+}
+
+// startOfToday is the local-midnight boundary of the radio no-repeat rule:
+// a track heard today must not come back through radio before tomorrow.
+func startOfToday() time.Time {
+	now := time.Now()
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+}
+
+// seedPlayedToday fences everything already heard today, however many tracks
+// that is. The 48h/120-track RecentTrackIDs seed is a convenience window;
+// the same-day rule is absolute and uncapped.
+func (e *Engine) seedPlayedToday(sess *Session) {
+	ids, err := e.Store.TracksPlayedSince(startOfToday())
 	if err != nil {
 		return
 	}
@@ -81,6 +101,9 @@ func (e *Engine) pickRandomOrRelax(sess *Session) int64 {
 		sess.ID, sess.Mode, len(sess.Exclude), e.Idx.Size())
 	sess.Exclude = map[int64]bool{}
 	e.excludeRuleTargets(sess)
+	// Relaxing the exclude must not resurrect a same-day play: the today
+	// fence stays hard even when every other track is exhausted.
+	e.seedPlayedToday(sess)
 	id := e.Builder.PickRandom(sess.Exclude)
 	if id == 0 {
 		log.Printf("radio: no playable track after relaxing exclude session=%s mode=%s; stopping",
@@ -108,6 +131,7 @@ func (e *Engine) pickInsideAllow(sess *Session, relax bool) int64 {
 		delete(sess.Exclude, id)
 	}
 	e.excludeRuleTargets(sess)
+	e.seedPlayedToday(sess)
 	return e.Builder.PickRandomIn(sess.Exclude, sess.Allow)
 }
 
@@ -122,8 +146,15 @@ func (e *Engine) pickTasteStart(sess *Session) int64 {
 			recent[id] = true
 		}
 	}
+	// avoid is the hard set for picking: recently heard plus everything the
+	// session excludes (played today, clones of the current track, rule
+	// targets). The recent map alone keeps its soft ranking penalty below.
+	avoid := make(map[int64]bool, len(recent)+len(sess.Exclude))
+	for id := range recent {
+		avoid[id] = true
+	}
 	for id := range sess.Exclude {
-		recent[id] = true
+		avoid[id] = true
 	}
 
 	type pair struct {
@@ -131,7 +162,7 @@ func (e *Engine) pickTasteStart(sess *Session) int64 {
 		sim float32
 	}
 	if e.Builder.RandomFloat64() < 0.12 && n > 8 {
-		if id := e.Builder.PickRandom(recent); id != 0 {
+		if id := e.Builder.PickRandom(avoid); id != 0 {
 			return id
 		}
 	}
@@ -149,6 +180,21 @@ func (e *Engine) pickTasteStart(sess *Session) int64 {
 			sim -= 0.35
 		}
 		candidates = append(candidates, pair{p.Row, sim})
+	}
+	// Never start on an excluded track while a candidate outside the exclude
+	// remains — radio must not repeat a same-day play. When every candidate
+	// is excluded, return 0 and let the caller relax the exclude instead.
+	if len(sess.Exclude) > 0 {
+		fresh := make([]pair, 0, len(candidates))
+		for _, p := range candidates {
+			if !sess.Exclude[e.Idx.MetaAt(p.row).ID] {
+				fresh = append(fresh, p)
+			}
+		}
+		if len(fresh) == 0 {
+			return 0
+		}
+		candidates = fresh
 	}
 	allRecent := true
 	for _, p := range candidates {
@@ -326,6 +372,11 @@ func (e *Engine) RefreshQueue(sess *Session, currentID int64, reason string) {
 	}()
 	previous := append([]queue.Item(nil), sess.Queue...)
 	e.excludeRuleTargets(sess)
+	if sess.Mode == "radio" {
+		// Keep the same-day fence current: a track heard today in another
+		// session must not enter this queue.
+		e.seedPlayedToday(sess)
+	}
 	size := e.Cfg.QueueSize
 	if size < 1 {
 		size = 6

@@ -19,6 +19,19 @@ func NewID() string {
 	return hex.EncodeToString(raw[:])
 }
 
+// TracksPlayedSince returns the distinct track ids heard at or after the
+// cutoff. Unlike RecentTrackIDs it is uncapped: the radio same-day no-repeat
+// rule needs every track heard today, not just the most recent ones.
+func (s *Store) TracksPlayedSince(cutoff time.Time) ([]int64, error) {
+	return QueryAll(s.DB, func(rows *sql.Rows, id *int64) error {
+		return rows.Scan(id)
+	}, `
+SELECT DISTINCT track_id
+FROM listening_history
+WHERE profile_id = ? AND ts >= ?`,
+		s.ProfileID, cutoff.UTC().Format(time.RFC3339Nano))
+}
+
 // RecentTrackIDs returns distinct track ids heard in the last hours (most recent first).
 func (s *Store) RecentTrackIDs(hours int, limit int) ([]int64, error) {
 	if hours < 1 {
