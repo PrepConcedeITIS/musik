@@ -261,6 +261,9 @@ func TestRadioSkipsTracksPlayedToday(t *testing.T) {
 // not resurrect a same-day play: the today fence stays hard.
 func TestRadioRelaxKeepsPlayedTodayFence(t *testing.T) {
 	engine := testEngine(t)
+	// listening_history.track_id is a foreign key onto tracks; testEngine only
+	// builds the in-memory index, so the rows must exist before InsertListen.
+	insertPlaybackTracks(t, engine)
 	for _, id := range []int64{11, 22} {
 		if _, err := engine.Store.InsertListen(id, "track_start", "radio", "earlier-session", "", nil, nil, nil); err != nil {
 			t.Fatal(err)

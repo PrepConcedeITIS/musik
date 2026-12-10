@@ -37,14 +37,18 @@ func openTestServer(t *testing.T) *api.Server {
 	idx := index.New(cfg)
 	rows := make([]db.TrackRow, 0, 3)
 	for _, id := range []int64{11, 22, 33} {
+		// Distinct titles: identical artist+title rows are clone duplicates
+		// (SongKey), so excluding one track would fence the whole fixture and
+		// leave radio with nothing to play.
+		title := fmt.Sprintf("Track %d", id)
 		rows = append(rows, db.TrackRow{
 			ID: id, Path: filepath.Join(dir, fmt.Sprintf("missing-%d.flac", id)),
-			Title: "Track", Artist: "Artist", Album: "Album", Duration: 180,
+			Title: title, Artist: "Artist", Album: "Album", Duration: 180,
 			Embedding: index.Float32Bytes([]float32{1, float32(id)}), Dim: 2,
 		})
 		if _, err := store.DB.Exec(
 			`INSERT INTO tracks(id, path, title, artist, album, duration, created_at, updated_at) VALUES (?,?,?,?,?,?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-			id, filepath.Join(dir, fmt.Sprintf("missing-%d.flac", id)), "Track", "Artist", "Album", 180,
+			id, filepath.Join(dir, fmt.Sprintf("missing-%d.flac", id)), title, "Artist", "Album", 180,
 		); err != nil {
 			t.Fatal(err)
 		}
