@@ -135,6 +135,44 @@ func TestGroupArtistsAndAlbums(t *testing.T) {
 	}
 }
 
+func TestGroupAlbumsForArtist(t *testing.T) {
+	idx := testIndex(t, []db.TrackRow{
+		{ID: 1, Title: "One", Artist: "Alpha", Album: "First", Embedding: vec(1), Dim: 2},
+		{ID: 2, Title: "Two", Artist: "Alpha", Album: "Second", Embedding: vec(2), Dim: 2, ArtworkPath: "/a.png"},
+		{ID: 3, Title: "Three", Artist: "Beta", Album: "Second", Embedding: vec(3), Dim: 2},
+		{ID: 4, Title: "Four", Artist: "Thomas/Сплин", ArtistSegments: []string{"Thomas", "Сплин"}, Album: "Fellini", Embedding: vec(4), Dim: 2},
+		{ID: 5, Title: "Five", Artist: "Foxmelody", AlbumArtist: "Разные артисты", Album: "Compilation", Embedding: vec(5), Dim: 2},
+		{ID: 6, Title: "Six", Artist: "Jogger", AlbumArtist: "Разные артисты", Album: "Compilation", Path: "/music/Steam OST/Compilation/06.mp3", Embedding: vec(6), Dim: 2},
+	})
+	// Owner match, case-insensitive and trimmed; "Second" keeps both credits
+	// as one tile of two tracks, most tracks first.
+	got := GroupAlbumsForArtist(idx, " alpha ")
+	if len(got) != 2 || got[0].Album != "Second" || got[0].Tracks != 2 || !got[0].HasArtwork ||
+		got[1].Album != "First" || got[1].Tracks != 1 {
+		t.Fatalf("alpha = %+v, want Second(2 tracks)+First(1 track)", got)
+	}
+	// A collaboration album belongs to every stored segment, under its owner.
+	got = GroupAlbumsForArtist(idx, "Сплин")
+	if len(got) != 1 || got[0].Album != "Fellini" || got[0].Artist != "Thomas" {
+		t.Fatalf("Сплин = %+v, want the Thomas-owned Fellini", got)
+	}
+	// A compilation is one album of its album credit, game flag included.
+	got = GroupAlbumsForArtist(idx, "разные артисты")
+	if len(got) != 1 || got[0].Album != "Compilation" || got[0].Tracks != 2 || !got[0].Game {
+		t.Fatalf("compilation = %+v, want one 2-track game album", got)
+	}
+	// A track credit also matches when no segments were stored.
+	if len(GroupAlbumsForArtist(idx, "Foxmelody")) != 1 {
+		t.Fatal("Foxmelody should see the compilation through its track credit")
+	}
+	if len(GroupAlbumsForArtist(idx, "Nobody")) != 0 {
+		t.Fatal("unknown artist should list no albums")
+	}
+	if len(GroupAlbumsForArtist(idx, "  ")) != 0 {
+		t.Fatal("empty artist should list no albums")
+	}
+}
+
 func TestGameSoundtrackAlbums(t *testing.T) {
 	idx := testIndex(t, []db.TrackRow{
 		{ID: 1, Title: "Theme", Artist: "Composer A", Album: "Space Game", Path: "/music/Steam OST/Space Game/01.mp3", Embedding: vec(1), Dim: 2},

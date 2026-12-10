@@ -361,6 +361,16 @@
             <button type="button" class="tiny" id="lib-artist-playlist">В плейлист</button>
           </div>
         </div>
+        <section id="lib-artist-albums" class="shelf lib-artist-albums" hidden>
+          <div class="shelf-head">
+            <h2>Альбомы</h2>
+          </div>
+          <div class="shelf-rail">
+            <button type="button" class="shelf-nav prev" data-for="lib-artist-albums-row" aria-label="Назад">назад</button>
+            <div class="shelf-row smooth" id="lib-artist-albums-row"></div>
+            <button type="button" class="shelf-nav next" data-for="lib-artist-albums-row" aria-label="Вперёд">вперёд</button>
+          </div>
+        </section>
         <div id="lib-album-head" class="lib-album-head" hidden>
           <button type="button" class="text-link" id="lib-album-back">все альбомы</button>
           <div class="lib-artist-title">

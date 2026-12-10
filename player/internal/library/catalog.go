@@ -155,6 +155,70 @@ func GroupAlbums(idx *index.Index) []AlbumGroup {
 	return out
 }
 
+// GroupAlbumsForArtist returns the album tiles an artist page lists: every
+// album with at least one track crediting the artist — as the album owner, a
+// collaboration segment or the album-level credit — mirroring how
+// MatchArtistAlbum filters the track list on /api/library. Grouping, counts
+// and the game flag are identical to GroupAlbums, so a tile behaves the same
+// here as everywhere else. An empty artist matches nothing.
+func GroupAlbumsForArtist(idx *index.Index, artist string) []AlbumGroup {
+	if idx == nil {
+		return nil
+	}
+	want := strings.TrimSpace(artist)
+	if want == "" {
+		return nil
+	}
+	type agg struct {
+		group   AlbumGroup
+		matched bool
+	}
+	by := map[string]*agg{}
+	n := idx.Size()
+	for i := 0; i < n; i++ {
+		m := idx.MetaAt(i)
+		album := strings.TrimSpace(m.Album)
+		if album == "" {
+			continue
+		}
+		owner := m.AlbumOwner()
+		key := strings.ToLower(owner) + "\x00" + strings.ToLower(album)
+		g := by[key]
+		if g == nil {
+			g = &agg{group: AlbumGroup{
+				Artist: owner, Album: album,
+				CoverTrackID: m.ID, HasArtwork: m.ArtworkPath != "",
+			}}
+			by[key] = g
+		}
+		g.group.Tracks++
+		if IsGameSoundtrackPath(m.Path) {
+			g.group.Game = true
+		}
+		if MatchArtistAlbum(m.Artist, m.Artists, m.AlbumArtist, m.Album, want, "") {
+			g.matched = true
+		}
+	}
+	out := make([]AlbumGroup, 0, len(by))
+	for _, g := range by {
+		if g.matched {
+			out = append(out, g.group)
+		}
+	}
+	// Same order as GroupAlbums (most tracks first), with an extra credit
+	// tie-break so two albums of one title stay deterministic.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Tracks != out[j].Tracks {
+			return out[i].Tracks > out[j].Tracks
+		}
+		if out[i].Album != out[j].Album {
+			return out[i].Album < out[j].Album
+		}
+		return out[i].Artist < out[j].Artist
+	})
+	return out
+}
+
 // MatchAlbum reports whether a track's credit and title are the album tile the
 // interface shows. gotOwner comes from index.AlbumOwner, the same rule
 // GroupAlbums groups by. An empty wantArtist accepts the title under any

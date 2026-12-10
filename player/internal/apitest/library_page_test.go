@@ -3,6 +3,7 @@ package apitest
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -400,4 +401,73 @@ func TestCatalogGroupsPaging(t *testing.T) {
 			t.Fatalf("sort=album page = %+v (total %d), want Second+Third", res.Albums, res.Total)
 		}
 	})
+}
+
+// TestAlbumsArtistFilter covers the artist page album shelf: ?artist= lists
+// every album the artist is credited on — as owner, as a collaboration
+// segment or as the album-level credit of a compilation.
+func TestAlbumsArtistFilter(t *testing.T) {
+	server := openTestServer(t)
+	dir := t.TempDir()
+	rows := make([]db.TrackRow, 0, 5)
+	for _, row := range []db.TrackRow{
+		{ID: 1, Title: "One", Artist: "Alpha", Album: "First", Duration: 180},
+		{ID: 2, Title: "Two", Artist: "Alpha", Album: "Second", Duration: 180},
+		{ID: 3, Title: "Three", Artist: "Beta", Album: "Second", Duration: 180},
+		{ID: 4, Path: filepath.Join(dir, "4.flac"), Title: "Four", Artist: "Alpha/Гамма", ArtistSegments: []string{"Alpha", "Гамма"}, Album: "Collab", Duration: 180},
+		{ID: 5, Path: filepath.Join(dir, "Steam OST", "Game", "05.flac"), Title: "Five", Artist: "Composer", AlbumArtist: "Разные артисты", Album: "Game OST", Duration: 180},
+	} {
+		row.Embedding = index.Float32Bytes([]float32{1, float32(row.ID)})
+		row.Dim = 2
+		rows = append(rows, row)
+	}
+	loadIndex(t, server, rows)
+
+	type albumRow struct {
+		Artist string `json:"artist"`
+		Album  string `json:"album"`
+		Game   bool   `json:"game"`
+	}
+	get := func(artist string) ([]albumRow, int64) {
+		t.Helper()
+		rec := serve(server, jsonReq("GET", "/api/albums?artist="+url.QueryEscape(artist), ""))
+		if rec.Code != 200 {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var res struct {
+			Albums []albumRow `json:"albums"`
+			Total  int64      `json:"total"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res.Albums, res.Total
+	}
+	titles := func(albums []albumRow) []string {
+		out := make([]string, 0, len(albums))
+		for _, al := range albums {
+			out = append(out, al.Album)
+		}
+		return out
+	}
+
+	albums, total := get("Alpha")
+	if total != 3 || len(albums) != 3 {
+		t.Fatalf("artist=Alpha = total %d %v, want First, Second, Collab", total, titles(albums))
+	}
+	if albums, total = get("beta"); total != 1 || len(albums) != 1 || albums[0].Album != "Second" {
+		t.Fatalf("artist=beta = total %d %v, want Second only", total, titles(albums))
+	}
+	// The collaboration album is credited to Гамма through a stored segment.
+	if albums, total = get("Гамма"); total != 1 || len(albums) != 1 || albums[0].Album != "Collab" {
+		t.Fatalf("artist=Гамма = total %d %v, want Collab only", total, titles(albums))
+	}
+	// The compilation answers to its album credit, flagged as a game OST.
+	albums, total = get("Разные артисты")
+	if total != 1 || len(albums) != 1 || albums[0].Album != "Game OST" || !albums[0].Game || albums[0].Artist != "Разные артисты" {
+		t.Fatalf("artist=Разные артисты = total %d %+v, want the game OST", total, albums)
+	}
+	if _, total = get("Nobody"); total != 0 {
+		t.Fatalf("unknown artist total = %d, want 0", total)
+	}
 }

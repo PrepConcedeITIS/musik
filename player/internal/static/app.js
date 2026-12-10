@@ -68,6 +68,11 @@ let library = [];
 let libTab = "tracks";
 let libArtist = null; // artist page open inside the "artists" tab
 let libAlbum = null; // album detail open inside the "albums" tab
+// Album shelf of the open artist page (see loadArtistAlbums below).
+let libArtistAlbums = null; // album tiles of the current artist page
+let libArtistAlbumsFor = null; // artist name the tiles belong to
+let libArtistAlbumsTotal = 0; // total albums of that artist (0 = unknown)
+let libArtistAlbumsSeq = 0; // drops stale album responses
 let libSort = "artist";
 // Server-side paging state for the library view (see loadLibPage below).
 let libPageSize = 100;
@@ -1276,6 +1281,9 @@ function updateMini(track) {
     return;
   }
   mini.hidden = false;
+  // Cover thumbnail: setCoverImg toggles the .has-art class the CSS shows
+  // the image with, and falls back to the gradient tile when there is none.
+  setCoverImg($("mini-art-img"), thumbURL(track.artwork, 96), $("mini-art"));
   $("mini-title").textContent = track.title || "—";
   // The artist · album line doubles as navigation, like on the now-playing
   // page: every collaborator and the album open their library pages. The
@@ -4745,6 +4753,15 @@ function ruPlural(n, one, few, many) {
   return many;
 }
 
+function artistPageMetaText() {
+  if (!libTotal) return "";
+  let text = `${libTotal} ${ruPlural(libTotal, "трек", "трека", "треков")}`;
+  if (libArtistAlbumsFor === libArtist && libArtistAlbumsTotal > 0) {
+    text += ` · ${libArtistAlbumsTotal} ${ruPlural(libArtistAlbumsTotal, "альбом", "альбома", "альбомов")}`;
+  }
+  return text;
+}
+
 function renderArtistPageItems(items, append) {
   const ul = $("lib-list");
   const grid = $("lib-grid");
@@ -4753,14 +4770,8 @@ function renderArtistPageItems(items, append) {
   const photoBox = $("lib-artist-photo");
   photoBox.hidden = !photo;
   photoBox.innerHTML = photo ? coverImgHTML(thumbURL(photo, 256), 256, 256) : "";
-  // The album count needs the whole list; show it only when every page came in.
-  const complete = libTotal > 0 && libItems.length >= libTotal;
-  const albumCount = complete
-    ? new Set(libItems.map((t) => (t.album || "").trim()).filter(Boolean)).size
-    : 0;
-  $("lib-artist-meta").textContent = libTotal
-    ? `${libTotal} ${ruPlural(libTotal, "трек", "трека", "треков")}${albumCount ? ` · ${albumCount} ${ruPlural(albumCount, "альбом", "альбома", "альбомов")}` : ""}`
-    : "";
+  // The album count comes from the album shelf request (loadArtistAlbums).
+  $("lib-artist-meta").textContent = artistPageMetaText();
   grid.hidden = true;
   grid.innerHTML = "";
   ul.hidden = false;
@@ -4772,6 +4783,60 @@ function renderArtistPageItems(items, append) {
   }
   renderTrackRows(ul, items, { listName: libArtist });
   libSetCount(libShownLabel("трек", "трека", "треков"));
+}
+
+const LIB_ARTIST_ALBUMS_LIMIT = 200;
+
+// The artist page album shelf: /api/albums?artist= returns every album the
+// artist is credited on — as the album owner, a collaboration segment or the
+// album credit — so the shelf matches the track list above it. Tiles reuse
+// the home shelf cards, so a click opens the album page like everywhere else.
+async function loadArtistAlbums(append) {
+  const name = libArtist;
+  if (!name) return;
+  const seq = ++libArtistAlbumsSeq;
+  const offset = append && libArtistAlbums ? libArtistAlbums.length : 0;
+  const p = new URLSearchParams();
+  p.set("artist", name);
+  p.set("sort", "album");
+  p.set("limit", String(LIB_ARTIST_ALBUMS_LIMIT));
+  if (offset > 0) p.set("offset", String(offset));
+  let res;
+  try {
+    res = await libFetch("/api/albums?" + p.toString());
+  } catch (err) {
+    if (seq === libArtistAlbumsSeq) toast(err.message || String(err));
+    return;
+  }
+  // Drop the response when the user already moved to another artist/page.
+  if (seq !== libArtistAlbumsSeq || !libIsArtistPage() || libArtist !== name) return;
+  const items = res.data?.albums || [];
+  libArtistAlbums = offset > 0 ? (libArtistAlbums || []).concat(items) : items;
+  libArtistAlbumsFor = name;
+  if (res.total != null) libArtistAlbumsTotal = res.total;
+  else if (offset === 0) libArtistAlbumsTotal = libArtistAlbums.length;
+  renderArtistAlbums();
+}
+
+function renderArtistAlbums() {
+  const section = $("lib-artist-albums");
+  if (!section) return;
+  const row = $("lib-artist-albums-row");
+  const loaded = libArtistAlbumsFor === libArtist ? libArtistAlbums : null;
+  const show = libIsArtistPage() && !!loaded?.length;
+  section.hidden = !show;
+  if (!show || !row) return;
+  renderEntityShelf(row, loaded, "album");
+  if (libArtistAlbumsTotal > loaded.length) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mix-card entity-card";
+    btn.innerHTML = `<div class="cover-blob blob-b"></div><strong>ещё</strong><span>остальные альбомы</span>`;
+    btn.onclick = () => loadArtistAlbums(true).catch((e) => toast(e.message || String(e)));
+    row.appendChild(btn);
+  }
+  const meta = $("lib-artist-meta");
+  if (meta) meta.textContent = artistPageMetaText();
 }
 
 function openArtist(name) {
@@ -4828,6 +4893,8 @@ function renderLib() {
       grid.hidden = true;
       $("lib-artist-head").hidden = true;
       $("lib-album-head").hidden = true;
+      const artistAlbums = $("lib-artist-albums");
+      if (artistAlbums) artistAlbums.hidden = true;
       const more = $("lib-more");
       if (more && more.parentElement) more.parentElement.hidden = true;
       showLibraryMap();
@@ -4838,6 +4905,14 @@ function renderLib() {
   }
   $("lib-artist-head").hidden = !libIsArtistPage();
   $("lib-album-head").hidden = !libIsAlbumPage();
+  if (libIsArtistPage()) {
+    // Cached tiles re-appear at once; the fetch below keeps them fresh.
+    renderArtistAlbums();
+    loadArtistAlbums(false).catch(() => {});
+  } else {
+    const artistAlbums = $("lib-artist-albums");
+    if (artistAlbums) artistAlbums.hidden = true;
+  }
   loadLibPage(true);
 }
 

@@ -66,6 +66,7 @@ mobile/flutter/android/local.properties
 .idea
 .unsloth-packages
 unsloth-tmp/
+tools-cache
 
 # Reports / coverage
 coverage/

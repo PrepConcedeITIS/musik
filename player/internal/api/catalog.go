@@ -59,7 +59,15 @@ func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAlbums(w http.ResponseWriter, r *http.Request) {
-	groups := library.GroupAlbums(s.Idx)
+	// ?artist= narrows the shelf to the albums an artist page lists: owner,
+	// collaboration or album credit (the same rule as /api/library?artist=).
+	artist := strings.TrimSpace(r.URL.Query().Get("artist"))
+	var groups []library.AlbumGroup
+	if artist != "" {
+		groups = library.GroupAlbumsForArtist(s.Idx, artist)
+	} else {
+		groups = library.GroupAlbums(s.Idx)
+	}
 	if queryFlag(r, "game") {
 		filtered := make([]library.AlbumGroup, 0, len(groups))
 		for _, g := range groups {

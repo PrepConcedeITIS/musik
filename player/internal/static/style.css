@@ -537,6 +537,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
   flex-wrap: wrap;
   gap: .45rem;
 }
+/* Artist page: the album shelf sits between the head and the track list. */
+.lib-artist-albums { margin: 1rem 0 1.5rem; }
+.lib-artist-albums .shelf-row { padding-block: .65rem; }
 .lib-tools {
   display: flex;
   gap: .55rem;
