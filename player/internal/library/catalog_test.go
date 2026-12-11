@@ -144,12 +144,14 @@ func TestGroupAlbumsForArtist(t *testing.T) {
 		{ID: 5, Title: "Five", Artist: "Foxmelody", AlbumArtist: "Разные артисты", Album: "Compilation", Embedding: vec(5), Dim: 2},
 		{ID: 6, Title: "Six", Artist: "Jogger", AlbumArtist: "Разные артисты", Album: "Compilation", Path: "/music/Steam OST/Compilation/06.mp3", Embedding: vec(6), Dim: 2},
 	})
-	// Owner match, case-insensitive and trimmed; "Second" keeps both credits
-	// as one tile of two tracks, most tracks first.
+	// Owner match, case-insensitive and trimmed. Grouping is by (owner, title)
+	// exactly as in GroupAlbums, so "Second" is one album per credit: Alpha
+	// sees Alpha/Second as its own one-track tile, not Beta's. Equal counts
+	// order alphabetically.
 	got := GroupAlbumsForArtist(idx, " alpha ")
-	if len(got) != 2 || got[0].Album != "Second" || got[0].Tracks != 2 || !got[0].HasArtwork ||
-		got[1].Album != "First" || got[1].Tracks != 1 {
-		t.Fatalf("alpha = %+v, want Second(2 tracks)+First(1 track)", got)
+	if len(got) != 2 || got[0].Album != "First" || got[0].Tracks != 1 ||
+		got[1].Album != "Second" || got[1].Tracks != 1 || !got[1].HasArtwork {
+		t.Fatalf("alpha = %+v, want First(1 track)+Second(1 track, artwork)", got)
 	}
 	// A collaboration album belongs to every stored segment, under its owner.
 	got = GroupAlbumsForArtist(idx, "Сплин")
