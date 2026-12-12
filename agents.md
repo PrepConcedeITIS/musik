@@ -37,7 +37,7 @@ src/musik/         Python worker: scanner, embed, clusters, jobs, worker, db
 docs/              API.md, openapi.yaml, DEPLOY.md, CONFIG.md, UPGRADE.md, ROADMAP.md, …
 tests/             pytest suite (+ golden/)
 sdk/plugin/v1/     local plugin protocol (library.import_url / library.search)
-mobile/            separate Flutter client contract
+mobile/SirinMusic/ Android client (Kotlin + Jetpack Compose), separate Gradle build
 scripts/ tools/     ops + one-off library utilities
 themes/            installable theme packs (theme.json + theme.css)
 ```
@@ -87,6 +87,62 @@ python -m pytest                          # Python suite (activate .venv first)
 
 Everything else failing locally is a real regression — fix it, don't explain
 it away.
+
+### Mobile app (`mobile/SirinMusic` — Android, Kotlin + Jetpack Compose)
+
+The Android client is a **separate Gradle build** (own `settings.gradle.kts`,
+not covered by the root `make` targets). Stack: Kotlin 2.4 + Compose Material 3,
+Navigation Compose, Media3/ExoPlayer, OkHttp + kotlinx.serialization (no
+Retrofit). The server API client is `data/MusikApi.kt` — plain OkHttp calls
+mirroring `docs/API.md`; playback state lives in `playback/PlaybackController`
++ `playback/PlayerUi`.
+
+**Toolchain on this machine** (nothing is on the agent shell PATH):
+
+- JDK 21 (Corretto): `<HOME>\.jdks\corretto-21` — required for the Gradle
+  daemon (`gradle/gradle-daemon-jvm.properties` pins toolchainVersion=21).
+- JDK 17 (Corretto): `<HOME>\.jdks\corretto-17` — required for the Kotlin
+  toolchain (`jvmToolchain(17)`); toolchain auto-download is disabled in
+  `gradle.properties`. Android Studio's JBR (25) alone is NOT enough.
+- Android SDK: `%LOCALAPPDATA%\Android\Sdk` (platform android-37.0; AGP pulls
+  build-tools 37.0.0 itself).
+- `mobile/SirinMusic/local.properties` must exist with `sdk.dir=…` (gitignored).
+  Write it with a literal escaped path and **no trailing space** — cmd
+  `echo …>file` silently appends one and AGP fails with "Trailing char".
+
+**Build & check** (the exact task set CI runs, `.github/workflows/android-ci.yml`):
+
+```bat
+set "JAVA_HOME=<HOME>\.jdks\corretto-21"
+rem fast compile check (minutes, deps cached):
+mobile\SirinMusic\gradlew.bat -p mobile\SirinMusic :app:compileDebugKotlin --no-daemon
+rem full CI set (unit tests + lint + debug APK):
+mobile\SirinMusic\gradlew.bat -p mobile\SirinMusic :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+```
+
+Use the **absolute** path to `gradlew.bat` plus `-p <dir>` when launching from
+an isolated/background terminal — a bare `gradlew.bat` after `cd` is not found
+there. Lint report: `mobile/SirinMusic/app/build/reports/lint-results-debug.html`.
+
+**Mobile-specific pitfalls:**
+
+- Kotlin 2.4 elevates some deprecations to **errors** (compile fails with
+  `Kotlin compiler: DEPRECATION_ERROR`): `MutableList.sort(comparison)` →
+  `sortedWith(Comparator { … })`; `Locale("ru")` → `Locale.forLanguageTag("ru")`.
+- Navigation 2.10 has **no** `navigate(route, Bundle)` overload — pass values
+  via declared route arguments and URI-encoded segments (see
+  `encodeRouteSegment`/`decodeRouteSegment` in `MainActivity.kt`).
+- Adding a method to a repository interface (e.g. `PlaylistRepository`)
+  breaks unit-test fakes in `app/src/test/…` — update them in the same change.
+- All UI text lives in `res/values/strings.xml` (EN) **and**
+  `res/values-ru/strings.xml` (RU), accessed via `strings(R.string.…)` /
+  `trackCount()`/`albumCount()` plurals. Both files must gain every new key.
+- In the isolated agent terminal `curl`/`wget` are blocked — download files
+  with Python `urllib` instead (Adoptium API returned 403; use
+  `https://corretto.aws/downloads/latest/amazon-corretto-<ver>-x64-windows-jdk.zip`).
+- GitHub Actions on a fresh fork may fail resolving plugins with "was not
+  found in any of the following sources" — that is transient (the marker
+  exists on Central/Portal); re-run the workflow before changing versions.
 
 ## Architecture notes
 
