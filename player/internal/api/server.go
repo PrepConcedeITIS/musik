@@ -129,6 +129,7 @@ var apiRoutes = []routeDescriptor{
 	{"GET", "/api/tracks/{id}/lyrics", scopeProfile, (*Server).handleTrackLyrics},
 	{"GET", "/api/mixes", scopeProfile, (*Server).handleMixes},
 	{"POST", "/api/mixes/{kind}/play", scopeProfile, (*Server).handleMixPlay},
+	{"GET", "/api/mixes/{kind}/tracks", scopeProfile, (*Server).handleMixTracks},
 	{"GET", "/api/later", scopeProfile, (*Server).handleLaterList},
 	{"POST", "/api/later", scopeProfile, (*Server).handleLaterAdd},
 	{"DELETE", "/api/later", scopeProfile, (*Server).handleLaterRemove},

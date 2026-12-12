@@ -106,6 +106,52 @@ func TestLaterAddListRemoveAndMixPlay(t *testing.T) {
 	}
 }
 
+func TestMixTracksListsSelection(t *testing.T) {
+	server := openTestServer(t)
+	if err := server.Store.FavoritesAdd(22); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := serve(server, jsonReq("GET", "/api/mixes/favorites/tracks", ""))
+	if rec.Code != 200 {
+		t.Fatalf("favorites tracks status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Name   string             `json:"name"`
+		Count  int                `json:"count"`
+		Tracks []map[string]any   `json:"tracks"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Count != 1 || len(body.Tracks) != 1 || body.Tracks[0]["id"] != float64(22) {
+		t.Fatalf("favorites tracks unexpected: %+v", body)
+	}
+
+	// Пустая подборка — тот же 404, что и у запуска.
+	rec = serve(server, jsonReq("GET", "/api/mixes/later/tracks", ""))
+	if rec.Code != 404 {
+		t.Fatalf("empty later status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(server, jsonReq("POST", "/api/later", `{"track_id":33}`))
+	if rec.Code != 200 {
+		t.Fatalf("later add status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = serve(server, jsonReq("GET", "/api/mixes/later/tracks", ""))
+	if rec.Code != 200 {
+		t.Fatalf("later tracks status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body.Count = 0
+	body.Tracks = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Count != 1 || body.Name != "Потом" {
+		t.Fatalf("later tracks unexpected: %+v", body)
+	}
+}
+
 func TestMixesShelfAndFavoritesPlay(t *testing.T) {
 	server := openTestServer(t)
 	if err := server.Store.FavoritesAdd(11); err != nil {

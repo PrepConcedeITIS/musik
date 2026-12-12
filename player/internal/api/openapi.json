@@ -1181,6 +1181,27 @@
     }
    }
   },
+  "/api/mixes/{kind}/tracks": {
+   "get": {
+    "summary": "List mix tracks",
+    "description": "Selection track list in play order; clients open a mix as a page instead of starting playback.",
+    "parameters": [
+     {
+      "name": "kind",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "kind, name, tracks, count"
+     }
+    }
+   }
+  },
   "/api/mixes/{kind}/play": {
    "post": {
     "summary": "Play mix kind",

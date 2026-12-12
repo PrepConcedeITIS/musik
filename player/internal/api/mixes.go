@@ -71,6 +71,60 @@ func (s *Server) handleMixes(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+type mixResolveError struct {
+	status int
+	code   string
+	msg    string
+}
+
+// resolveMix собирает список id треков подборки в порядке воспроизведения
+// и возвращает отображаемое имя и режим. Общий для /api/mixes/{kind}/play
+// и /api/mixes/{kind}/tracks, чтобы страница и запуск не расходились.
+func (s *Server) resolveMix(kind string) (ids []int64, name string, mode string, merr *mixResolveError) {
+	if mix, ok := playback.MixByKind(kind); ok {
+		switch mix.Source {
+		case playback.MixSourceLater:
+			tracks, err := s.Store.LaterList()
+			if err != nil {
+				return nil, "", "", &mixResolveError{500, "db", err.Error()}
+			}
+			if len(tracks) == 0 {
+				return nil, "", "", &mixResolveError{404, "empty", "Потом пусто — добавь треки кнопкой «Потом»"}
+			}
+			for _, t := range tracks {
+				ids = append(ids, t.TrackID)
+			}
+			return ids, "Потом", "later", nil
+		case playback.MixSourceFavorites:
+			tracks, err := s.Store.FavoritesList()
+			if err != nil {
+				return nil, "", "", &mixResolveError{500, "db", err.Error()}
+			}
+			if len(tracks) == 0 {
+				return nil, "", "", &mixResolveError{404, "empty", "Избранное пусто — жми ♥ на треке"}
+			}
+			for _, t := range tracks {
+				ids = append(ids, t.TrackID)
+			}
+			return ids, "Избранное", "favorites", nil
+		}
+	}
+	pl, err := s.Store.LatestPlaylist(kind)
+	if err != nil {
+		return nil, "", "", &mixResolveError{500, "db", err.Error()}
+	}
+	if pl == nil || len(pl.Tracks) == 0 {
+		return nil, "", "", &mixResolveError{404, "empty", "плейлист не собран — нажми «Обновить миксы»"}
+	}
+	for _, t := range pl.Tracks {
+		ids = append(ids, t.TrackID)
+	}
+	if blocks := s.globalBlocks(); blocks != nil {
+		ids = blocks.FilterIDs(ids)
+	}
+	return ids, pl.Name, "playlist", nil
+}
+
 func (s *Server) handleMixPlay(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	if kind == "" {
@@ -88,63 +142,11 @@ func (s *Server) handleMixPlay(w http.ResponseWriter, r *http.Request) {
 		req.StartTrackID = req.TrackID
 	}
 
-	var ids []int64
-	var name string
-	mode := "playlist"
-	source := ""
-	if mix, ok := playback.MixByKind(kind); ok {
-		source = mix.Source
+	ids, name, mode, merr := s.resolveMix(kind)
+	if merr != nil {
+		writeErr(w, merr.status, merr.code, merr.msg)
+		return
 	}
-
-	if source == playback.MixSourceLater {
-		tracks, err := s.Store.LaterList()
-		if err != nil {
-			writeErr(w, 500, "db", err.Error())
-			return
-		}
-		if len(tracks) == 0 {
-			writeErr(w, 404, "empty", "Потом пусто — добавь треки кнопкой «Потом»")
-			return
-		}
-		for _, t := range tracks {
-			ids = append(ids, t.TrackID)
-		}
-		name = "Потом"
-		mode = "later"
-	} else if source == playback.MixSourceFavorites {
-		tracks, err := s.Store.FavoritesList()
-		if err != nil {
-			writeErr(w, 500, "db", err.Error())
-			return
-		}
-		if len(tracks) == 0 {
-			writeErr(w, 404, "empty", "Избранное пусто — жми ♥ на треке")
-			return
-		}
-		for _, t := range tracks {
-			ids = append(ids, t.TrackID)
-		}
-		name = "Избранное"
-		mode = "favorites"
-	} else {
-		pl, err := s.Store.LatestPlaylist(kind)
-		if err != nil {
-			writeErr(w, 500, "db", err.Error())
-			return
-		}
-		if pl == nil || len(pl.Tracks) == 0 {
-			writeErr(w, 404, "empty", "плейлист не собран — нажми «Обновить миксы»")
-			return
-		}
-		for _, t := range pl.Tracks {
-			ids = append(ids, t.TrackID)
-		}
-		if blocks := s.globalBlocks(); blocks != nil {
-			ids = blocks.FilterIDs(ids)
-		}
-		name = pl.Name
-	}
-
 	if len(ids) == 0 {
 		writeErr(w, 404, "empty", "в этом миксе не осталось треков")
 		return
@@ -158,6 +160,32 @@ func (s *Server) handleMixPlay(w http.ResponseWriter, r *http.Request) {
 	sess.Lock()
 	defer sess.Unlock()
 	writeJSON(w, s.playResponse(sess))
+}
+
+// handleMixTracks отдаёт список треков подборки — мобильный клиент открывает
+// подборку как страницу (как альбом) вместо мгновенного запуска. Порядок и
+// фильтрация (блокировки, «Потом»/«Избранное»/сгенерированные миксы) — те же,
+// что у /api/mixes/{kind}/play.
+func (s *Server) handleMixTracks(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	if kind == "" {
+		writeErr(w, 400, "kind_required", "kind required")
+		return
+	}
+	ids, name, _, merr := s.resolveMix(kind)
+	if merr != nil {
+		writeErr(w, merr.status, merr.code, merr.msg)
+		return
+	}
+	tracks := make([]any, 0, len(ids))
+	for _, id := range ids {
+		if tj := s.trackJSON(id); tj != nil {
+			tracks = append(tracks, tj)
+		}
+	}
+	writeJSON(w, map[string]any{
+		"kind": kind, "name": name, "tracks": tracks, "count": len(tracks),
+	})
 }
 
 func (s *Server) mixMeta(kind string, blocks *rules.Evaluator) (id int64, name string, n int, coverID int64, createdAt string, err error) {
