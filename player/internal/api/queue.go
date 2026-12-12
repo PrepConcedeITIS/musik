@@ -96,3 +96,38 @@ func (s *Server) handleSessionEnqueue(w http.ResponseWriter, r *http.Request) {
 	out["position"] = req.Position
 	writeJSON(w, out)
 }
+
+// handleSessionQueueRemove drops one item from the listening queue by its
+// index in Upcoming() — the order clients see. Fixed/daily sessions own their
+// playlist list and refuse removal (409); taste is not affected.
+func (s *Server) handleSessionQueueRemove(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		Index     *int   `json:"index"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, "bad_json", "bad json")
+		return
+	}
+	if req.Index == nil || *req.Index < 0 {
+		writeErr(w, 400, "bad_index", "pass a non-negative index")
+		return
+	}
+	sess := s.requireSession(w, r, req.SessionID)
+	if sess == nil {
+		return
+	}
+	sess.Lock()
+	defer sess.Unlock()
+	if len(sess.DailyIDs) > 0 {
+		writeErr(w, 409, "fixed_list", "a fixed session list is edited as a playlist")
+		return
+	}
+	if !s.Play.RemoveQueued(sess, *req.Index) {
+		writeErr(w, 404, "not_found", "no such queue item")
+		return
+	}
+	out := s.playResponse(sess)
+	out["ok"] = true
+	writeJSON(w, out)
+}

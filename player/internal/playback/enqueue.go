@@ -74,3 +74,29 @@ func (s *Session) Upcoming() []queue.Item {
 	out = append(out, s.Manual...)
 	return append(out, s.Queue...)
 }
+
+// RemoveQueued drops one item from the listening queue as clients see it —
+// an index into Upcoming(). Manual items leave sess.Manual, generated ones
+// leave sess.Queue. Fixed/daily sessions (playlists, albums, mixes) own their
+// DailyIDs list and are edited as playlists instead, so they refuse removal;
+// taste is never touched — the track only leaves this session's upcoming list.
+func (e *Engine) RemoveQueued(sess *Session, index int) bool {
+	if sess == nil || len(sess.DailyIDs) > 0 {
+		return false
+	}
+	if index < 0 || index >= len(sess.Manual)+len(sess.Queue) {
+		return false
+	}
+	if index < len(sess.Manual) {
+		sess.Manual = append(sess.Manual[:index], sess.Manual[index+1:]...)
+	} else {
+		qi := index - len(sess.Manual)
+		if qi >= len(sess.Queue) {
+			return false
+		}
+		sess.Queue = append(sess.Queue[:qi], sess.Queue[qi+1:]...)
+	}
+	sess.UpdatedAt = time.Now()
+	e.persistLocked(sess)
+	return true
+}

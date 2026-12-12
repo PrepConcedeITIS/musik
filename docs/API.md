@@ -101,6 +101,7 @@ JSON, кроме стрима, обложек, фото и `POST /api/library/up
 | POST | `/api/session/jump` | `{session_id, index? \| track_id}` в фиксированном списке |
 | POST | `/api/session/back` | предыдущий трек списка или радио |
 | POST | `/api/session/queue` | очередь прослушивания: `{session_id, track_id \| track_ids \| artist+album \| playlist_id, position?}`. `position: "next"` — сразу после текущего трека, `"end"` (по умолчанию) — в конец очереди; в фиксированном списке треки вставляются на место |
+| DELETE | `/api/session/queue` | убрать один элемент из очереди: `{session_id, index}` — индекс в `Upcoming()` (порядок, который видит клиент). Вкус не затрагивается; фиксированные сессии (плейлист/альбом/микс) отвечают 409 — их список редактируется как плейлист, вне очереди 404 |
 | GET | `/api/now` | current, queue, имя, режим. `?session_id=` |
 | POST | `/api/play` | фиксированный список: `{track_id \| track_ids \| artist \| album, start_index?, start_track_id?, name?}`. `artist` сопоставляется так же, как в `/api/library`: подходит и имя альбома из `album_artist` (сборник), и любой соавтор из строки исполнителей |
 | GET | `/api/playback/state` | где остановились: сессия, трек, позиция |

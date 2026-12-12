@@ -124,6 +124,13 @@ Use the **absolute** path to `gradlew.bat` plus `-p <dir>` when launching from
 an isolated/background terminal — a bare `gradlew.bat` after `cd` is not found
 there. Lint report: `mobile/SirinMusic/app/build/reports/lint-results-debug.html`.
 
+**APK:** `:app:assembleDebug` produces
+`mobile/SirinMusic/app/build/outputs/apk/debug/app-debug.apk` (~27 MB,
+debug-signed). Install on a device: `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe install -r <apk>`.
+Release builds (`:app:assembleRelease`) are signed **only in CI**
+(`android-ci.yml`/`android-release.yml` pull the keystore from GitHub secrets),
+so locally treat the debug APK as the distributable artifact for testing.
+
 **Mobile-specific pitfalls:**
 
 - Kotlin 2.4 elevates some deprecations to **errors** (compile fails with

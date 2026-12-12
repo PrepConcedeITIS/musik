@@ -252,3 +252,50 @@ func TestEnqueueValidation(t *testing.T) {
 		t.Fatalf("missing playlist: status %d", rec.Code)
 	}
 }
+
+// Swipe-to-remove in the player: a radio session drops the manual item from
+// the queue as the client sees it; a fixed session owns its playlist list and
+// refuses removal; an index past the end is 404.
+func TestSessionQueueRemove(t *testing.T) {
+	server := openTestServer(t)
+	start := startSession(t, server, `{}`)
+	if start.SessionID == "" {
+		t.Fatalf("bad radio start: %v", start)
+	}
+	out := enqueue(t, server, fmt.Sprintf(
+		`{"session_id":%q,"track_ids":[22],"position":"end"}`, start.SessionID))
+	if !out.OK || out.Added != 1 {
+		t.Fatalf("enqueue: %+v", out)
+	}
+	before := queueIDs(out.Queue)
+	if len(before) == 0 || before[0] != 22 {
+		t.Fatalf("queue head = %v, want 22 first", before)
+	}
+
+	var removed enqueueResp
+	decodeJSON(t, serve(server, jsonReq("DELETE", "/api/session/queue",
+		fmt.Sprintf(`{"session_id":%q,"index":0}`, start.SessionID))), &removed)
+	if !removed.OK {
+		t.Fatalf("remove: %+v", removed)
+	}
+	if after := queueIDs(removed.Queue); !equalIDs(after, before[1:]) {
+		t.Fatalf("queue after remove = %v, want %v", after, before[1:])
+	}
+
+	rec := serve(server, jsonReq("DELETE", "/api/session/queue",
+		fmt.Sprintf(`{"session_id":%q,"index":9999}`, start.SessionID)))
+	if rec.Code != 404 {
+		t.Fatalf("remove past the end: status %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// A fixed session list is edited as a playlist: removal is refused (409).
+	var played struct {
+		SessionID string `json:"session_id"`
+	}
+	decodeJSON(t, serve(server, jsonReq("POST", "/api/play", `{"track_ids":[22,33]}`)), &played)
+	rec = serve(server, jsonReq("DELETE", "/api/session/queue",
+		fmt.Sprintf(`{"session_id":%q,"index":0}`, played.SessionID)))
+	if rec.Code != 409 {
+		t.Fatalf("fixed session remove: status %d: %s", rec.Code, rec.Body.String())
+	}
+}
