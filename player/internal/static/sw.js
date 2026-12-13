@@ -5,7 +5,7 @@
 //
 // Only static assets are cached. Everything under /api/ and the audio stream
 // is left alone: the player must always talk to the live server.
-const CACHE = "musik-shell-v1";
+const CACHE = "musik-shell-v2";
 
 // Precached app shell. The edition pages are fetched per UI cookie, so only
 // the shared pieces are listed here; navigations cache themselves on use.

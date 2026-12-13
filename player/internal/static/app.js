@@ -1478,6 +1478,16 @@ function renderNow(track, { autoplay = true, startAt = 0, listened = 0, announce
     loadLyrics(track.id);
     loadPassport(track.id);
     noteMapListen(track);
+  } else if (autoplay && audio.ended) {
+    // The server handed back the track that is already loaded and just
+    // finished (e.g. a radio hand-off). Restart it from the top instead of
+    // leaving the player silent on an ended element, and announce the new
+    // impression like any other track change.
+    audio.currentTime = 0;
+    audio.play().then(() => setPlayIcon(true)).catch(() => setPlayIcon(false));
+    if (announce) postEvent("track_start", { track_id: track.id }).catch(() => {});
+    setFavoriteUI(favoriteIds.has(track.id));
+    setEntityFavChips();
   } else {
     setFavoriteUI(favoriteIds.has(track.id));
     setEntityFavChips();
@@ -2198,14 +2208,27 @@ async function startQueueRadio() {
   lastAutoRadioAt = now;
   try {
     toast("Очередь закончилась — включаю радио по этим трекам");
-    const seed = current?.id ? { track_id: current.id } : undefined;
-    return await startRadio(seed);
+    return await startRadio(queueHandoffSeed());
   } catch (e) {
     toast(e.message || String(e));
     return null;
   } finally {
     queueRadioBusy = false;
   }
+}
+
+// Hand-off seed after a queue ran dry (e.g. an album finished): a radio
+// anchored on the finished album (or artist) continues the mood. A bare
+// track seed is wrong here — the server starts a track-anchored radio FROM
+// that very track, so the hand-off would silently "re-open" the track that
+// just ended (and the client would not even restart it: same src, no play).
+function queueHandoffSeed() {
+  if (!current) return undefined;
+  const album = String(current.album || "").trim();
+  if (album) return { artist: albumOwner(current), album };
+  const artist = String(primaryArtist(current) || "").trim();
+  if (artist) return { artist };
+  return current.id ? { track_id: current.id } : undefined;
 }
 
 function syncRadioChrome(data) {
@@ -2359,12 +2382,74 @@ async function loadMixes() {
       <span>${escapeHtml(m.subtitle || "")}</span>
       <div class="mix-meta">${escapeHtml(metaLabel(m))}</div>`;
     btn.onclick = () => {
-      playMix(m.kind, btn).catch((e) => toast(e.message || String(e)));
+      // Opening a selection shows its page; playback starts only from the
+      // «Играть» button or a track click there (see openMixPage).
+      openMixPage(m.kind).catch((e) => toast(e.message || String(e)));
     };
     if (String(m.kind).startsWith("weekday_")) week.appendChild(btn);
     else main.appendChild(btn);
   });
   wireAllShelves();
+}
+
+// A selection (mix) opens as a page — like an album or playlist: the track
+// list loads from /api/mixes/{kind}/tracks and nothing starts playing until
+// the user presses «Играть» or clicks a track. Opening used to fire
+// /play immediately, which hijacked the player on a plain navigation.
+async function openMixPage(kind) {
+  const box = $("mix-detail");
+  if (!box) {
+    // No detail container (old shell): fall back to the old one-click play.
+    return playMix(kind, null);
+  }
+  const data = await api(`/api/mixes/${encodeURIComponent(kind)}/tracks`);
+  const tracks = data.tracks || [];
+  const name = data.name || kind;
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="shelf-head">
+      <button type="button" class="text-link" id="btn-mix-back">← назад</button>
+      <h2>${escapeHtml(name)}</h2>
+      <span class="shelf-hint">${tracks.length} ${ruTracks(tracks.length)}</span>
+    </div>
+    <div class="form-row">
+      <button type="button" class="btn primary" id="btn-mix-play">Играть</button>
+      <button type="button" class="btn" id="btn-mix-radio">Радио отсюда</button>
+    </div>
+    <div id="mix-detail-list"></div>`;
+  const list = $("mix-detail-list");
+  if (!tracks.length) {
+    list.innerHTML = '<p class="sub">В подборке пока пусто — нажми «Обновить миксы» на главной.</p>';
+  } else {
+    const ul = document.createElement("ul");
+    ul.className = "track-list";
+    tracks.forEach((t) => {
+      const li = document.createElement("li");
+      li.className = "track-row";
+      li.innerHTML = `
+        <button type="button" class="linkish">${escapeHtml(t.artist || "")} — ${escapeHtml(t.title || "")}</button>
+        <span class="dur">${fmtTime(t.duration || 0)}</span>`;
+      li.querySelector(".linkish").onclick = () =>
+        playFixed({ track_ids: tracks.map((x) => x.id), start_track_id: t.id, name })
+          .catch((e) => toast(e.message || String(e)));
+      ul.appendChild(li);
+    });
+    list.appendChild(ul);
+  }
+  $("btn-mix-back").onclick = () => {
+    box.hidden = true;
+  };
+  $("btn-mix-play").onclick = () => {
+    if (!tracks.length) return toast("В подборке пока пусто");
+    playMix(kind, null).catch((e) => toast(e.message || String(e)));
+  };
+  $("btn-mix-radio").onclick = () => {
+    if (!tracks.length) return toast("В подборке пока пусто");
+    // Seeded with the first selection track: the radio starts from it and
+    // continues with similar music.
+    startRadio({ track_id: tracks[0].id }).catch((e) => toast(e.message || String(e)));
+  };
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 async function ensureLibrary() {
