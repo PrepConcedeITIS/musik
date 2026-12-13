@@ -125,6 +125,8 @@ var apiRoutes = []routeDescriptor{
 	{"GET", "/api/settings/qr", scopeAdmin, (*Server).handleSettingsQR},
 	{"POST", "/api/settings/restart", scopeAdmin, (*Server).handleSettingsRestart},
 	{"GET", "/api/artist-photos/{id}", scopeProfile, (*Server).handleArtistPhoto},
+	{"POST", "/api/admin/artist-photos", scopeAdmin, (*Server).handleArtistPhotoSet},
+	{"DELETE", "/api/admin/artist-photos", scopeAdmin, (*Server).handleArtistPhotoDelete},
 	{"PUT", "/api/playback/state", scopeProfile, (*Server).handlePlaybackStatePut},
 	{"GET", "/api/tracks/{id}/lyrics", scopeProfile, (*Server).handleTrackLyrics},
 	{"GET", "/api/mixes", scopeProfile, (*Server).handleMixes},

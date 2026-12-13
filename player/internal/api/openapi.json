@@ -2632,6 +2632,33 @@
     }
    }
   },
+  "/api/admin/artist-photos": {
+   "post": {
+    "summary": "Admin: set an artist photo (multipart form: artist, file)",
+    "responses": {
+     "200": {
+      "description": "Saved photo: name_key, id, url"
+     },
+     "400": {
+      "description": "Bad request"
+     },
+     "413": {
+      "description": "Image too large"
+     }
+    }
+   },
+   "delete": {
+    "summary": "Admin: remove the artist photo (?artist=)",
+    "responses": {
+     "200": {
+      "description": "Removed"
+     },
+     "404": {
+      "description": "No photo"
+     }
+    }
+   }
+  },
   "/api/artist-photos/{id}": {
    "get": {
     "summary": "Artist photo (JPEG thumbnail; ?w=96|256|640, ?full=1 for the original)",

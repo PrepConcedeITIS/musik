@@ -69,6 +69,8 @@ JSON, кроме стрима, обложек, фото и `POST /api/library/up
 | GET | `/api/artwork/{id}` | JPEG 96/256/640 (`?w=`, по умолчанию 640). `?full=1` — оригинал |
 | GET | `/api/artist-photos` | имя артиста → URL фото |
 | GET | `/api/artist-photos/{id}` | JPEG. `?w=96\|256\|640`, `?full=1` — оригинал |
+| POST | `/api/admin/artist-photos` | Админ: поставить фото артиста. Multipart-форма: `artist` — имя, `file` — изображение (JPEG/PNG/GIF/WebP, до 12 МиБ). Перезаписывает фото, найденное Deezer; Deezer-поиск его не перезаписывает, пока файл на месте |
+| DELETE | `/api/admin/artist-photos?artist=` | Админ: убрать фото артиста. Файл удаляется с диска, если его ставил админ |
 | GET | `/api/similar/{id}` | 10 ближайших по косинусу |
 | GET | `/api/similar/artists` | похожие артисты |
 | GET | `/api/similar/albums` | похожие альбомы |

@@ -68,6 +68,8 @@ func TestRouteScopesAreExplicit(t *testing.T) {
 		"GET /api/plugin-jobs":                         scopeAdmin,
 		"GET /api/plugin-jobs/{id}":                    scopeAdmin,
 		"POST /api/plugin-jobs/{id}/cancel":            scopeAdmin,
+		"POST /api/admin/artist-photos":                scopeAdmin,
+		"DELETE /api/admin/artist-photos":              scopeAdmin,
 	}
 	seen := map[string]struct{}{}
 	for _, route := range apiRoutes {

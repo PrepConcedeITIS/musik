@@ -1092,6 +1092,44 @@ async function loadArtistPhotos() {
   } catch (_) {}
 }
 
+// Admin: set/remove an artist photo. The upload goes as multipart with the
+// CSRF header (like the music upload); afterwards the photo map reloads and
+// the library re-renders so the artist page, tiles and shelves pick the new
+// picture up.
+async function uploadArtistPhoto(artist, file) {
+  const fd = new FormData();
+  fd.append("artist", artist);
+  fd.append("file", file);
+  const res = await fetch("/api/admin/artist-photos", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: csrfHeaders(),
+    body: fd,
+  });
+  if (res.status === 401) {
+    showLogin("Нужен вход");
+    throw new Error("unauthorized");
+  }
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const j = await res.json();
+      msg = j.error || msg;
+    } catch (_) {}
+    throw new Error(msg);
+  }
+  await loadArtistPhotos();
+  renderLib();
+  toast("Фото артиста обновлено");
+}
+
+async function deleteArtistPhoto(artist) {
+  await api(`/api/admin/artist-photos?artist=${encodeURIComponent(artist)}`, { method: "DELETE" });
+  await loadArtistPhotos();
+  renderLib();
+  toast("Фото артиста убрано");
+}
+
 function tileArtHTML(cover, letter) {
   if (cover) {
     return `<div class="tile-art">${coverImgHTML(thumbURL(cover, 256))}</div>`;
@@ -4855,6 +4893,13 @@ function renderArtistPageItems(items, append) {
   const photoBox = $("lib-artist-photo");
   photoBox.hidden = !photo;
   photoBox.innerHTML = photo ? coverImgHTML(thumbURL(photo, 256), 256, 256) : "";
+  // Admin photo controls: «Фото» sets/replaces the picture, «Убрать фото»
+  // removes it. Hidden for everyone except the library admin/owner.
+  const photoSetBtn = $("lib-artist-photo-set");
+  const photoDelBtn = $("lib-artist-photo-del");
+  const canManage = canManageLibrary();
+  if (photoSetBtn) photoSetBtn.hidden = !canManage;
+  if (photoDelBtn) photoDelBtn.hidden = !(canManage && photo);
   // The album count comes from the album shelf request (loadArtistAlbums).
   $("lib-artist-meta").textContent = artistPageMetaText();
   grid.hidden = true;
@@ -8918,6 +8963,25 @@ function wire() {
   $("lib-artist-playlist").onclick = () => {
     const ids = tracksOfArtist(libArtist).map((t) => t.id);
     if (ids.length) pickPlaylistForTracks(ids).catch((e) => toast(e.message || String(e)));
+  };
+  // Admin artist photo: the file input is created here so all three HTML
+  // editions share one wiring code path.
+  const artistPhotoInput = document.createElement("input");
+  artistPhotoInput.type = "file";
+  artistPhotoInput.accept = "image/*";
+  artistPhotoInput.hidden = true;
+  document.body.appendChild(artistPhotoInput);
+  artistPhotoInput.onchange = () => {
+    const file = artistPhotoInput.files && artistPhotoInput.files[0];
+    artistPhotoInput.value = "";
+    if (!file || !libArtist) return;
+    uploadArtistPhoto(libArtist, file).catch((e) => toast(e.message || String(e)));
+  };
+  $("lib-artist-photo-set").onclick = () => artistPhotoInput.click();
+  $("lib-artist-photo-del").onclick = () => {
+    if (!libArtist) return;
+    if (!confirm(`Убрать фото артиста «${libArtist}»?`)) return;
+    deleteArtistPhoto(libArtist).catch((e) => toast(e.message || String(e)));
   };
   $("lib-album-play").onclick = () => {
     if (libAlbum) playFixed({ artist: libAlbum.artist, album: libAlbum.album }).catch((e) => toast(e.message || String(e)));
