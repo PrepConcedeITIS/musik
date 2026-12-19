@@ -1067,6 +1067,13 @@ function letterTileHTML(name) {
   return `<div class="letter" style="--cover-h:${coverHue(name)}">${first}</div>`;
 }
 
+// Round letter avatar that fills a .lib-artist-photo box when an artist has no
+// photo. Same hue rule as letterTileHTML, sized to the round picture area.
+function letterAvatarHTML(name) {
+  const first = escapeHtml((name || "?").slice(0, 1).toUpperCase());
+  return `<div class="letter round-avatar" style="--cover-h:${coverHue(name)}">${first}</div>`;
+}
+
 function entityCoverHtml(cover, letter, round) {
   if (cover) {
     return `<div class="entity-art${round ? " round" : ""}">${coverImgHTML(thumbURL(cover, 256))}</div>`;
@@ -4891,8 +4898,13 @@ function renderArtistPageItems(items, append) {
   $("lib-artist-name").textContent = libArtist;
   const photo = artistPhoto(libArtist);
   const photoBox = $("lib-artist-photo");
-  photoBox.hidden = !photo;
-  photoBox.innerHTML = photo ? coverImgHTML(thumbURL(photo, 256), 256, 256) : "";
+  // Always show a round profile-picture area: the artist photo when one is
+  // set, otherwise a hue-based letter avatar (same fallback as the library
+  // tiles and home shelves) so the page never looks picture-less.
+  photoBox.hidden = false;
+  photoBox.innerHTML = photo
+    ? coverImgHTML(thumbURL(photo, 256), 256, 256)
+    : letterAvatarHTML(libArtist);
   // Admin photo controls: «Фото» sets/replaces the picture, «Убрать фото»
   // removes it. Hidden for everyone except the library admin/owner.
   const photoSetBtn = $("lib-artist-photo-set");
