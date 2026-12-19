@@ -65,9 +65,13 @@ func (e *Engine) EnqueueTracks(sess *Session, ids []int64, next bool) int {
 }
 
 // Upcoming is the queue as clients see it: manually added tracks first, then
-// the generated tail.
+// the generated tail. The result is never nil so JSON replies always carry an
+// array (`[]`) instead of `null` — clients parse it as a list.
 func (s *Session) Upcoming() []queue.Item {
 	if len(s.Manual) == 0 {
+		if s.Queue == nil {
+			return []queue.Item{}
+		}
 		return s.Queue
 	}
 	out := make([]queue.Item, 0, len(s.Manual)+len(s.Queue))
