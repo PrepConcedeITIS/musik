@@ -756,7 +756,7 @@ html.cover-tint:has(body[data-nav="now"]) { background: var(--np-tint, var(--bg)
 .lib-artist-head { margin: 4px 0 18px; }
 .lib-artist-head .text-link { font-family: var(--mono); font-size: .75rem; letter-spacing: .04em; }
 .lib-artist-title { gap: 18px; margin: 10px 0 14px; }
-.lib-artist-photo { width: 96px; height: 96px; border-radius: 50%; border: 0; }
+.lib-artist-photo { width: 120px; height: 120px; border-radius: 50%; border: 0; }
 .lib-artist-head h2 {
   font-family: var(--display);
   font-size: clamp(1.6rem, 3.2vw, 2.4rem);

@@ -136,6 +136,7 @@ main, .rd-toolbar { max-width: 1440px; margin-inline: auto; min-width: 0; }
 .rd-weekdays .mix-card.today-card { background: var(--accent); color: var(--on-accent); }
 .rd-weekdays .today-card .mix-meta { color: var(--on-accent); opacity: .8; }
 .panel, .queue-panel, .now-meta, .jobs-panel, .pl-create-card, .pl-quick-card, .theme-card, .op-bar, .dropzone, .upload-card, .tip, .lib-artist-head { border: 0; background: var(--surface); border-radius: 24px; box-shadow: none; }
+.lib-artist-head { padding: 20px 22px; }
 .page-title { font-size: clamp(30px, 3vw, 40px); letter-spacing: -1.1px; margin-top: 0; }
 .sub { color: var(--muted); }
 input:not([type="range"]):not([type="checkbox"]):not([type="color"]), select, textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 16px; min-height: 46px; }

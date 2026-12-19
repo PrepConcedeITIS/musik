@@ -516,15 +516,19 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
 .lib-artist-title {
   display: flex;
   align-items: center;
-  gap: .9rem;
-  /* Breathing room: the back link above and the action buttons below used to
-     sit flush against the avatar/name row. */
+  gap: 1.1rem;
+  /* Breathing room between the back link above and the album shelf below. */
   margin: .55rem 0 1.05rem;
+}
+/* Right-hand column next to the avatar: name, track/album count and the
+   action buttons stack here (the buttons used to sit full-width below). */
+.lib-artist-info {
+  min-width: 0;
 }
 .lib-artist-photo {
   flex: none;
-  width: 88px;
-  height: 88px;
+  width: 112px;
+  height: 112px;
   border-radius: 50%;
   overflow: hidden;
   background: var(--bg2);
@@ -3486,7 +3490,7 @@ button, input, select, textarea { font-family: inherit; }
   .shelf-hint { max-width: none; text-align: left; }
   .jobs-head, .op-bar-head, .queue-head { flex-wrap: wrap; }
   .lib-artist-title { align-items: flex-start; }
-  .lib-artist-photo { width: 64px; height: 64px; }
+  .lib-artist-photo { width: 72px; height: 72px; }
 }
 @media (max-width: 760px) {
   #view-player.active { overflow-x: hidden; overflow-y: auto; }
