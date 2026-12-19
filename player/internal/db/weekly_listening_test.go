@@ -64,7 +64,10 @@ func TestListeningMemoryDayAndYear(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	lastYear := now.AddDate(-1, 0, 0)
+	// Pin last year's same-day anchor to noon: the second play below adds +1h,
+	// and if the anchor were near midnight UTC that +1h would roll into the next
+	// calendar day and the on-this-day count would drop to 1.
+	lastYear := time.Date(now.Year()-1, now.Month(), now.Day(), 12, 0, 0, 0, time.UTC)
 	if lastYear.Month() != now.Month() || lastYear.Day() != now.Day() {
 		t.Skip("this calendar day did not exist last year")
 	}

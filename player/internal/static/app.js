@@ -1099,6 +1099,32 @@ async function loadArtistPhotos() {
   } catch (_) {}
 }
 
+// Artist cover artwork (the artist's first track cover — the same source the
+// library tiles and home shelves fall back to): normalized name -> URL.
+let artistCovers = new Map();
+
+function artistCover(name) {
+  return artistCovers.get(artistKey(name)) || "";
+}
+
+// The single picture source for an artist: a set photo (uploaded or found)
+// wins, otherwise the cover artwork, so the list, shelves and the artist page
+// all show the same picture. "" when neither exists.
+function artistPicture(name) {
+  return artistPhoto(name) || artistCover(name);
+}
+
+async function loadArtistCovers() {
+  try {
+    const data = await api("/api/artists?limit=1000");
+    const m = new Map();
+    for (const a of data?.artists || []) {
+      if (a && a.artwork) m.set(artistKey(a.artist), a.artwork);
+    }
+    artistCovers = m;
+  } catch (_) {}
+}
+
 // Admin: set/remove an artist photo. The upload goes as multipart with the
 // CSRF header (like the music upload); afterwards the photo map reloads and
 // the library re-renders so the artist page, tiles and shelves pick the new
@@ -2526,7 +2552,7 @@ function renderEntityShelf(el, items, kind) {
       const on = favoriteArtists.has(item.artist);
       btn.className = "mix-card entity-card artist-card";
       btn.innerHTML = `
-        ${entityCoverHtml(artistPhoto(item.artist) || item.cover || item.artwork, item.artist, true)}
+        ${entityCoverHtml(artistPicture(item.artist) || item.cover || item.artwork, item.artist, true)}
         <strong>${escapeHtml(item.artist)}</strong>
         <span>артист</span>
         <div class="mix-meta">${item.tracks} треков</div>`;
@@ -4582,7 +4608,7 @@ function setLibTab(tab) {
 }
 
 async function loadLibrary() {
-  await Promise.all([loadFavorites(), loadArtistPhotos()]);
+  await Promise.all([loadFavorites(), loadArtistPhotos(), loadArtistCovers()]);
   setLibTab(libTab);
 }
 
@@ -4762,7 +4788,7 @@ function libArtistTile(a) {
   btn.type = "button";
   btn.className = "lib-tile artist";
   btn.innerHTML = `
-    ${tileArtHTML(artistPhoto(a.artist) || a.artwork, a.artist)}
+    ${tileArtHTML(artistPicture(a.artist) || a.artwork, a.artist)}
     <strong>${escapeHtml(a.artist)}</strong>
     <span>${a.tracks} ${ruPlural(a.tracks, "трек", "трека", "треков")}</span>
     <div class="mix-meta">
@@ -4897,13 +4923,13 @@ function renderArtistPageItems(items, append) {
   const grid = $("lib-grid");
   $("lib-artist-name").textContent = libArtist;
   const photo = artistPhoto(libArtist);
+  // Display the single picture source (set photo, else cover artwork) so the
+  // card matches the list; fall back to a letter avatar only when neither.
+  const picture = artistPicture(libArtist);
   const photoBox = $("lib-artist-photo");
-  // Always show a round profile-picture area: the artist photo when one is
-  // set, otherwise a hue-based letter avatar (same fallback as the library
-  // tiles and home shelves) so the page never looks picture-less.
   photoBox.hidden = false;
-  photoBox.innerHTML = photo
-    ? coverImgHTML(thumbURL(photo, 256), 256, 256)
+  photoBox.innerHTML = picture
+    ? coverImgHTML(thumbURL(picture, 256), 256, 256)
     : letterAvatarHTML(libArtist);
   // Admin photo controls: «Фото» sets/replaces the picture, «Убрать фото»
   // removes it. Hidden for everyone except the library admin/owner.
@@ -9279,7 +9305,8 @@ async function bootApp() {
     .then((p) => renderMaturity(p.maturity))
     .catch(console.error);
   loadMixes().catch(console.error);
-  loadArtistPhotos().finally(() => loadHomeCatalog().catch(console.error));
+  Promise.all([loadArtistPhotos(), loadArtistCovers()])
+    .finally(() => loadHomeCatalog().catch(console.error));
   restorePlayback().catch(console.error);
 }
 

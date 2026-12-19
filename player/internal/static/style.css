@@ -517,6 +517,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
   display: flex;
   align-items: center;
   gap: .9rem;
+  /* Breathing room: the back link above and the action buttons below used to
+     sit flush against the avatar/name row. */
+  margin: .55rem 0 1.05rem;
 }
 .lib-artist-photo {
   flex: none;
