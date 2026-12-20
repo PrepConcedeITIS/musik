@@ -104,6 +104,18 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 	artistCount := map[string]int{}
 	usedMD5 := map[string]bool{}
 	usedSong := map[string]bool{}
+	// A track counts under every artist it credits, so caching the split
+	// per row keeps the cap checks cheap inside the MMR loop.
+	creditsCache := map[int][]string{}
+	creditsOf := func(row int) []string {
+		if cached, ok := creditsCache[row]; ok {
+			return cached
+		}
+		meta := opts.Idx.MetaAt(row)
+		names := library.CreditNames(meta.Artist, meta.Artists)
+		creditsCache[row] = names
+		return names
+	}
 	if opts.Idx != nil {
 		if row, ok := opts.Idx.RowOf(opts.CurrentID); ok {
 			meta := opts.Idx.MetaAt(row)
@@ -113,10 +125,13 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 			if key := index.SongKey(meta.Artist, meta.Title); key != "" {
 				usedSong[key] = true
 			}
-			// The track already playing counts toward its artist cap: the
-			// current artist plus the queue may not exceed the limit.
-			if key := RepeatKey(meta.Artist, meta.Artists); key != "" && key != opts.RepeatFreeArtist {
-				artistCount[key] = 1
+			// The track already playing counts toward every artist it
+			// credits: the current artist plus the queue may not exceed
+			// the limit.
+			for _, key := range creditsOf(row) {
+				if key != opts.RepeatFreeArtist {
+					artistCount[key]++
+				}
 			}
 		}
 	}
@@ -126,9 +141,9 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 			return !used[c.Row]
 		}
 		meta := opts.Idx.MetaAt(c.Row)
-		if key := RepeatKey(meta.Artist, meta.Artists); key != "" {
-			// A station anchor keeps today's density: the per-queue cap still
-			// applies, only the streak memory is lifted.
+		for _, key := range creditsOf(c.Row) {
+			// A station anchor keeps today's density: the per-queue cap
+			// still applies, only the streak memory is lifted.
 			streak := opts.ArtistStreak[key]
 			if key == opts.RepeatFreeArtist {
 				streak = 0
@@ -151,7 +166,7 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 			return
 		}
 		meta := opts.Idx.MetaAt(c.Row)
-		if key := RepeatKey(meta.Artist, meta.Artists); key != "" {
+		for _, key := range creditsOf(c.Row) {
 			artistCount[key]++
 		}
 		if meta.FileMD5 != "" {

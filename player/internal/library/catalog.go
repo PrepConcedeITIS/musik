@@ -91,21 +91,39 @@ func creditContains(names []string, want string) bool {
 	return false
 }
 
-// PrimaryCreditName is the artist identity used for grouping and for the
-// radio repeat limits: the first stored credit segment, or — when the row
-// carries no stored split — the first name of the raw credit under the
-// scanner's separator rule. Lowercased and trimmed; empty when no credit is
-// known. "Near" and "Near feat. Guest" share one identity.
+// PrimaryCreditName is the artist identity used for grouping: the first
+// stored credit segment, or — when the row carries no stored split — the
+// first name of the raw credit under the scanner's separator rule.
+// Lowercased and trimmed; empty when no credit is known.
 func PrimaryCreditName(artist string, segments []string) string {
-	if len(segments) > 0 {
-		if seg := strings.TrimSpace(segments[0]); seg != "" {
-			return strings.ToLower(seg)
+	names := CreditNames(artist, segments)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
+}
+
+// CreditNames lists every artist credited on a track, lowercased: the stored
+// segments when the scan stored them, otherwise the raw credit split by the
+// scanner's separator rule. The radio repeat limits count a track under each
+// of its credits, so a feature credit ("9mice; Kai Angel") is not a way to
+// slip the same artist back into a queue.
+func CreditNames(artist string, segments []string) []string {
+	raw := segments
+	if len(raw) == 0 {
+		raw = splitCredit(artist)
+	}
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, name := range raw {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" || seen[name] {
+			continue
 		}
+		seen[name] = true
+		out = append(out, name)
 	}
-	if parts := splitCredit(artist); len(parts) > 0 {
-		return strings.ToLower(strings.TrimSpace(parts[0]))
-	}
-	return strings.ToLower(strings.TrimSpace(artist))
+	return out
 }
 
 func MatchArtistAlbum(gotArtist string, gotSegments []string, gotAlbumArtist, gotAlbum, wantArtist, wantAlbum string) bool {

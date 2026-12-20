@@ -53,9 +53,11 @@ func trimRecentPlays(plays []int64) []int64 {
 	return append([]int64(nil), plays[len(plays)-recentPlaysKeep:]...)
 }
 
-// repeatStreaks counts how many tracks ran as one artist immediately before
-// the current one. The current track itself is counted by the queue Select
-// from CurrentID, so it is excluded here. Keys follow queue.RepeatKey.
+// repeatStreaks counts how many tracks immediately before the current one
+// credited each artist of the last played track. The current track itself is
+// counted by the queue Select from CurrentID, so it is excluded here. A
+// feature credit counts like a primary one: "9mice; Kai Angel" feeds the
+// Kai Angel streak too.
 func (e *Engine) repeatStreaks(sess *Session, currentID int64) map[string]int {
 	streak := map[string]int{}
 	if sess == nil || e.Idx == nil {
@@ -76,24 +78,31 @@ func (e *Engine) repeatStreaks(sess *Session, currentID int64) map[string]int {
 		return streak
 	}
 	last := e.Idx.MetaAt(lastRow)
-	key := queue.RepeatKey(last.Artist, last.Artists)
-	if key == "" {
-		return streak
-	}
-	run := 1
-	for i := len(plays) - 2; i >= 0; i-- {
-		row, ok := e.Idx.RowOf(plays[i])
-		if !ok {
-			break
+	for _, key := range library.CreditNames(last.Artist, last.Artists) {
+		run := 1
+		for i := len(plays) - 2; i >= 0; i-- {
+			row, ok := e.Idx.RowOf(plays[i])
+			if !ok {
+				break
+			}
+			m := e.Idx.MetaAt(row)
+			if !hasCredit(library.CreditNames(m.Artist, m.Artists), key) {
+				break
+			}
+			run++
 		}
-		m := e.Idx.MetaAt(row)
-		if queue.RepeatKey(m.Artist, m.Artists) != key {
-			break
-		}
-		run++
+		streak[key] = run
 	}
-	streak[key] = run
 	return streak
+}
+
+func hasCredit(names []string, key string) bool {
+	for _, name := range names {
+		if name == key {
+			return true
+		}
+	}
+	return false
 }
 
 // anchorFreeArtist lifts the streak for a station's anchor artist: an artist
