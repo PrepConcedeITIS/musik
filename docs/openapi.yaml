@@ -689,6 +689,12 @@ paths:
   /api/albums:
     get:
       summary: Albums
+      description: >-
+        With ?artist= the artist page lists two shelves: by default the
+        artist's own albums (the artist is the album credit — the album_artist
+        tag, else the album's primary artist); ?kind=collections returns the
+        albums they appear on tracks of without owning them (compilations,
+        guest and collaboration credits).
       responses:
         '200':
           description: '{albums, count}'

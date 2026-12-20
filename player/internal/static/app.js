@@ -68,11 +68,19 @@ let library = [];
 let libTab = "tracks";
 let libArtist = null; // artist page open inside the "artists" tab
 let libAlbum = null; // album detail open inside the "albums" tab
-// Album shelf of the open artist page (see loadArtistAlbums below).
+// Album shelf of the open artist page (see loadArtistAlbums below): the
+// artist's own albums — the artist is the album credit (album_artist tag or,
+// without one, the album's primary artist).
 let libArtistAlbums = null; // album tiles of the current artist page
 let libArtistAlbumsFor = null; // artist name the tiles belong to
 let libArtistAlbumsTotal = 0; // total albums of that artist (0 = unknown)
 let libArtistAlbumsSeq = 0; // drops stale album responses
+// Collections shelf of the open artist page (see loadArtistCollections
+// below): albums the artist appears on without being the album credit.
+let libArtistCollections = null; // collection tiles of the current artist page
+let libArtistCollectionsFor = null; // artist name the tiles belong to
+let libArtistCollectionsTotal = 0; // total collections of that artist (0 = unknown)
+let libArtistCollectionsSeq = 0; // drops stale collection responses
 let libSort = "artist";
 // Server-side paging state for the library view (see loadLibPage below).
 let libPageSize = 100;
@@ -4915,6 +4923,9 @@ function artistPageMetaText() {
   if (libArtistAlbumsFor === libArtist && libArtistAlbumsTotal > 0) {
     text += ` · ${libArtistAlbumsTotal} ${ruPlural(libArtistAlbumsTotal, "альбом", "альбома", "альбомов")}`;
   }
+  if (libArtistCollectionsFor === libArtist && libArtistCollectionsTotal > 0) {
+    text += ` · ${libArtistCollectionsTotal} ${ruPlural(libArtistCollectionsTotal, "сборник", "сборника", "сборников")}`;
+  }
   return text;
 }
 
@@ -4955,10 +4966,11 @@ function renderArtistPageItems(items, append) {
 
 const LIB_ARTIST_ALBUMS_LIMIT = 200;
 
-// The artist page album shelf: /api/albums?artist= returns every album the
-// artist is credited on — as the album owner, a collaboration segment or the
-// album credit — so the shelf matches the track list above it. Tiles reuse
-// the home shelf cards, so a click opens the album page like everywhere else.
+// The artist page album shelf: /api/albums?artist= returns the artist's own
+// albums — the ones whose album credit is the artist (the album_artist tag,
+// or, without one, the album's primary artist). Albums the artist appears on
+// without owning them live on the collections shelf below. Tiles reuse the
+// home shelf cards, so a click opens the album page like everywhere else.
 async function loadArtistAlbums(append) {
   const name = libArtist;
   if (!name) return;
@@ -5001,6 +5013,58 @@ function renderArtistAlbums() {
     btn.className = "mix-card entity-card";
     btn.innerHTML = `<div class="cover-blob blob-b"></div><strong>ещё</strong><span>остальные альбомы</span>`;
     btn.onclick = () => loadArtistAlbums(true).catch((e) => toast(e.message || String(e)));
+    row.appendChild(btn);
+  }
+  const meta = $("lib-artist-meta");
+  if (meta) meta.textContent = artistPageMetaText();
+}
+
+// The artist page collections shelf: /api/albums?artist=&kind=collections
+// returns the albums the artist appears on without being the album credit —
+// compilations, guest credits and collaboration segments ("Сборники").
+async function loadArtistCollections(append) {
+  const name = libArtist;
+  if (!name) return;
+  const seq = ++libArtistCollectionsSeq;
+  const offset = append && libArtistCollections ? libArtistCollections.length : 0;
+  const p = new URLSearchParams();
+  p.set("artist", name);
+  p.set("kind", "collections");
+  p.set("sort", "album");
+  p.set("limit", String(LIB_ARTIST_ALBUMS_LIMIT));
+  if (offset > 0) p.set("offset", String(offset));
+  let res;
+  try {
+    res = await libFetch("/api/albums?" + p.toString());
+  } catch (err) {
+    if (seq === libArtistCollectionsSeq) toast(err.message || String(err));
+    return;
+  }
+  // Drop the response when the user already moved to another artist/page.
+  if (seq !== libArtistCollectionsSeq || !libIsArtistPage() || libArtist !== name) return;
+  const items = res.data?.albums || [];
+  libArtistCollections = offset > 0 ? (libArtistCollections || []).concat(items) : items;
+  libArtistCollectionsFor = name;
+  if (res.total != null) libArtistCollectionsTotal = res.total;
+  else if (offset === 0) libArtistCollectionsTotal = libArtistCollections.length;
+  renderArtistCollections();
+}
+
+function renderArtistCollections() {
+  const section = $("lib-artist-collections");
+  if (!section) return;
+  const row = $("lib-artist-collections-row");
+  const loaded = libArtistCollectionsFor === libArtist ? libArtistCollections : null;
+  const show = libIsArtistPage() && !!loaded?.length;
+  section.hidden = !show;
+  if (!show || !row) return;
+  renderEntityShelf(row, loaded, "album");
+  if (libArtistCollectionsTotal > loaded.length) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mix-card entity-card";
+    btn.innerHTML = `<div class="cover-blob blob-b"></div><strong>ещё</strong><span>остальные сборники</span>`;
+    btn.onclick = () => loadArtistCollections(true).catch((e) => toast(e.message || String(e)));
     row.appendChild(btn);
   }
   const meta = $("lib-artist-meta");
@@ -5063,6 +5127,8 @@ function renderLib() {
       $("lib-album-head").hidden = true;
       const artistAlbums = $("lib-artist-albums");
       if (artistAlbums) artistAlbums.hidden = true;
+      const artistCollections = $("lib-artist-collections");
+      if (artistCollections) artistCollections.hidden = true;
       const more = $("lib-more");
       if (more && more.parentElement) more.parentElement.hidden = true;
       showLibraryMap();
@@ -5076,10 +5142,14 @@ function renderLib() {
   if (libIsArtistPage()) {
     // Cached tiles re-appear at once; the fetch below keeps them fresh.
     renderArtistAlbums();
+    renderArtistCollections();
     loadArtistAlbums(false).catch(() => {});
+    loadArtistCollections(false).catch(() => {});
   } else {
     const artistAlbums = $("lib-artist-albums");
     if (artistAlbums) artistAlbums.hidden = true;
+    const artistCollections = $("lib-artist-collections");
+    if (artistCollections) artistCollections.hidden = true;
   }
   loadLibPage(true);
 }

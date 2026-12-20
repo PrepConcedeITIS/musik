@@ -403,19 +403,22 @@ func TestCatalogGroupsPaging(t *testing.T) {
 	})
 }
 
-// TestAlbumsArtistFilter covers the artist page album shelf: ?artist= lists
-// every album the artist is credited on — as owner, as a collaboration
-// segment or as the album-level credit of a compilation.
+// TestAlbumsArtistFilter covers the artist page shelves: ?artist= lists the
+// artist's own albums (the artist is the album credit — the album_artist tag
+// or, without one, the album's primary artist), ?artist=&kind=collections
+// the albums they appear on without owning them — compilations, guest and
+// collaboration credits.
 func TestAlbumsArtistFilter(t *testing.T) {
 	server := openTestServer(t)
 	dir := t.TempDir()
-	rows := make([]db.TrackRow, 0, 5)
+	rows := make([]db.TrackRow, 0, 6)
 	for _, row := range []db.TrackRow{
 		{ID: 1, Title: "One", Artist: "Alpha", Album: "First", Duration: 180},
 		{ID: 2, Title: "Two", Artist: "Alpha", Album: "Second", Duration: 180},
 		{ID: 3, Title: "Three", Artist: "Beta", Album: "Second", Duration: 180},
 		{ID: 4, Path: filepath.Join(dir, "4.flac"), Title: "Four", Artist: "Alpha/Гамма", ArtistSegments: []string{"Alpha", "Гамма"}, Album: "Collab", Duration: 180},
 		{ID: 5, Path: filepath.Join(dir, "Steam OST", "Game", "05.flac"), Title: "Five", Artist: "Composer", AlbumArtist: "Разные артисты", Album: "Game OST", Duration: 180},
+		{ID: 6, Path: filepath.Join(dir, "6.flac"), Title: "Six", Artist: "Alpha feat. Guest", ArtistSegments: []string{"Alpha", "Guest"}, Album: "Feat", Duration: 180},
 	} {
 		row.Embedding = index.Float32Bytes([]float32{1, float32(row.ID)})
 		row.Dim = 2
@@ -428,9 +431,13 @@ func TestAlbumsArtistFilter(t *testing.T) {
 		Album  string `json:"album"`
 		Game   bool   `json:"game"`
 	}
-	get := func(artist string) ([]albumRow, int64) {
+	get := func(artist, kind string) ([]albumRow, int64) {
 		t.Helper()
-		rec := serve(server, jsonReq("GET", "/api/albums?artist="+url.QueryEscape(artist), ""))
+		target := "/api/albums?artist=" + url.QueryEscape(artist)
+		if kind != "" {
+			target += "&kind=" + url.QueryEscape(kind)
+		}
+		rec := serve(server, jsonReq("GET", target, ""))
 		if rec.Code != 200 {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -451,23 +458,60 @@ func TestAlbumsArtistFilter(t *testing.T) {
 		return out
 	}
 
-	albums, total := get("Alpha")
-	if total != 3 || len(albums) != 3 {
-		t.Fatalf("artist=Alpha = total %d %v, want First, Second, Collab", total, titles(albums))
+	// Alpha owns First, his credit of Second, the Collab album (its primary
+	// artist) and Feat (the guest credit); he appears on no album he does
+	// not own.
+	albums, total := get("Alpha", "")
+	if total != 4 || len(albums) != 4 {
+		t.Fatalf("artist=Alpha = total %d %v, want First, Second, Collab, Feat", total, titles(albums))
 	}
-	if albums, total = get("beta"); total != 1 || len(albums) != 1 || albums[0].Album != "Second" {
-		t.Fatalf("artist=beta = total %d %v, want Second only", total, titles(albums))
+	if _, total = get("Alpha", "collections"); total != 0 {
+		t.Fatalf("artist=Alpha&kind=collections total = %d, want 0", total)
 	}
-	// The collaboration album is credited to Гамма through a stored segment.
-	if albums, total = get("Гамма"); total != 1 || len(albums) != 1 || albums[0].Album != "Collab" {
-		t.Fatalf("artist=Гамма = total %d %v, want Collab only", total, titles(albums))
+	// Beta owns his own credit of "Second" (no album_artist tag — the album
+	// falls back to its primary artist); grouping is by (owner, title), so
+	// his track sits in his own tile and no collection appears.
+	albums, total = get("beta", "")
+	if total != 1 || len(albums) != 1 || albums[0].Album != "Second" || albums[0].Artist != "Beta" {
+		t.Fatalf("artist=beta = total %d %+v, want the Beta-owned Second", total, albums)
 	}
-	// The compilation answers to its album credit, flagged as a game OST.
-	albums, total = get("Разные артисты")
+	if _, total = get("beta", "collections"); total != 0 {
+		t.Fatalf("artist=beta&kind=collections total = %d, want 0", total)
+	}
+	// The collaboration album is owned by its primary artist only; the other
+	// credited segment sees it as a collection appearance.
+	if _, total = get("Гамма", ""); total != 0 {
+		t.Fatalf("artist=Гамма albums total = %d, want 0", total)
+	}
+	if albums, total = get("Гамма", "collections"); total != 1 || len(albums) != 1 || albums[0].Album != "Collab" {
+		t.Fatalf("artist=Гамма&kind=collections = total %d %v, want Collab", total, titles(albums))
+	}
+	// The compilation answers to its album credit, flagged as a game OST;
+	// its track artists appear on the collections shelf instead.
+	albums, total = get("Разные артисты", "")
 	if total != 1 || len(albums) != 1 || albums[0].Album != "Game OST" || !albums[0].Game || albums[0].Artist != "Разные артисты" {
 		t.Fatalf("artist=Разные артисты = total %d %+v, want the game OST", total, albums)
 	}
-	if _, total = get("Nobody"); total != 0 {
+	if _, total = get("Разные артисты", "collections"); total != 0 {
+		t.Fatalf("artist=Разные артисты&kind=collections total = %d, want 0", total)
+	}
+	if _, total = get("Composer", ""); total != 0 {
+		t.Fatalf("artist=Composer albums total = %d, want 0", total)
+	}
+	if albums, total = get("Composer", "collections"); total != 1 || len(albums) != 1 || albums[0].Album != "Game OST" || !albums[0].Game {
+		t.Fatalf("artist=Composer&kind=collections = total %d %+v, want the game OST", total, albums)
+	}
+	// A guest credit on someone else's album lands on the collections shelf.
+	if _, total = get("Guest", ""); total != 0 {
+		t.Fatalf("artist=Guest albums total = %d, want 0", total)
+	}
+	if albums, total = get("Guest", "collections"); total != 1 || len(albums) != 1 || albums[0].Album != "Feat" || albums[0].Artist != "Alpha" {
+		t.Fatalf("artist=Guest&kind=collections = total %d %+v, want Alpha's Feat", total, albums)
+	}
+	if _, total = get("Nobody", ""); total != 0 {
 		t.Fatalf("unknown artist total = %d, want 0", total)
+	}
+	if _, total = get("Nobody", "collections"); total != 0 {
+		t.Fatalf("unknown artist collections total = %d, want 0", total)
 	}
 }

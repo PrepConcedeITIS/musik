@@ -59,12 +59,19 @@ func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAlbums(w http.ResponseWriter, r *http.Request) {
-	// ?artist= narrows the shelf to the albums an artist page lists: owner,
-	// collaboration or album credit (the same rule as /api/library?artist=).
+	// ?artist= narrows the shelf to what the artist page lists: by default the
+	// artist's own albums (the artist is the album credit — the album_artist
+	// tag, else the album's primary artist), ?kind=collections the albums they
+	// appear on without owning them — the «Сборники» shelf of the artist card.
 	artist := strings.TrimSpace(r.URL.Query().Get("artist"))
 	var groups []library.AlbumGroup
 	if artist != "" {
-		groups = library.GroupAlbumsForArtist(s.Idx, artist)
+		owned, collections := library.GroupAlbumsForArtistSplit(s.Idx, artist)
+		if strings.TrimSpace(r.URL.Query().Get("kind")) == "collections" {
+			groups = collections
+		} else {
+			groups = owned
+		}
 	} else {
 		groups = library.GroupAlbums(s.Idx)
 	}

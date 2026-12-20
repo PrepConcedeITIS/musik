@@ -155,23 +155,30 @@ func GroupAlbums(idx *index.Index) []AlbumGroup {
 	return out
 }
 
-// GroupAlbumsForArtist returns the album tiles an artist page lists: every
-// album with at least one track crediting the artist — as the album owner, a
-// collaboration segment or the album-level credit — mirroring how
-// MatchArtistAlbum filters the track list on /api/library. Grouping, counts
-// and the game flag are identical to GroupAlbums, so a tile behaves the same
-// here as everywhere else. An empty artist matches nothing.
-func GroupAlbumsForArtist(idx *index.Index, artist string) []AlbumGroup {
+// GroupAlbumsForArtistSplit returns the album tiles an artist page lists,
+// split into the two shelves the artist card shows:
+//
+//   - owned: albums whose album credit is the artist — the album_artist tag
+//     when the tags carry one, else the album's primary artist (the same
+//     AlbumOwner rule the album tiles are grouped by). These are the artist's
+//     own albums, the «Альбомы» shelf;
+//   - collections: albums the artist is not the album credit of but appears
+//     on at least one track of — compilations, guest credits and
+//     collaboration segments. These are the «Сборники» shelf.
+//
+// Grouping, counts and the game flag are identical to GroupAlbums, so a tile
+// behaves the same here as everywhere else. An empty artist matches nothing.
+func GroupAlbumsForArtistSplit(idx *index.Index, artist string) (owned, collections []AlbumGroup) {
 	if idx == nil {
-		return nil
+		return nil, nil
 	}
 	want := strings.TrimSpace(artist)
 	if want == "" {
-		return nil
+		return nil, nil
 	}
 	type agg struct {
-		group   AlbumGroup
-		matched bool
+		group    AlbumGroup
+		featured bool // a track credits the artist without the album being theirs
 	}
 	by := map[string]*agg{}
 	n := idx.Size()
@@ -195,28 +202,41 @@ func GroupAlbumsForArtist(idx *index.Index, artist string) []AlbumGroup {
 		if IsGameSoundtrackPath(m.Path) {
 			g.group.Game = true
 		}
-		if MatchArtistAlbum(m.Artist, m.Artists, m.AlbumArtist, m.Album, want, "") {
-			g.matched = true
+		// A track credit counts as an appearance only when the album is not
+		// the artist's own; MatchArtistAlbum's album-credit branch can never
+		// fire here because a group's tag, when present, is its owner.
+		if !strings.EqualFold(owner, want) &&
+			MatchArtistAlbum(m.Artist, m.Artists, m.AlbumArtist, m.Album, want, "") {
+			g.featured = true
 		}
 	}
-	out := make([]AlbumGroup, 0, len(by))
+	ownedOut := make([]AlbumGroup, 0, len(by))
+	collOut := make([]AlbumGroup, 0, len(by))
 	for _, g := range by {
-		if g.matched {
-			out = append(out, g.group)
+		if strings.EqualFold(g.group.Artist, want) {
+			ownedOut = append(ownedOut, g.group)
+		} else if g.featured {
+			collOut = append(collOut, g.group)
 		}
 	}
-	// Same order as GroupAlbums (most tracks first), with an extra credit
-	// tie-break so two albums of one title stay deterministic.
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Tracks != out[j].Tracks {
-			return out[i].Tracks > out[j].Tracks
+	sortArtistAlbumShelf(ownedOut)
+	sortArtistAlbumShelf(collOut)
+	return ownedOut, collOut
+}
+
+// sortArtistAlbumShelf orders one artist-page shelf: most tracks first (the
+// GroupAlbums order), with an extra credit tie-break so two albums of one
+// title stay deterministic.
+func sortArtistAlbumShelf(groups []AlbumGroup) {
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Tracks != groups[j].Tracks {
+			return groups[i].Tracks > groups[j].Tracks
 		}
-		if out[i].Album != out[j].Album {
-			return out[i].Album < out[j].Album
+		if groups[i].Album != groups[j].Album {
+			return groups[i].Album < groups[j].Album
 		}
-		return out[i].Artist < out[j].Artist
+		return groups[i].Artist < groups[j].Artist
 	})
-	return out
 }
 
 // MatchAlbum reports whether a track's credit and title are the album tile the

@@ -135,7 +135,7 @@ func TestGroupArtistsAndAlbums(t *testing.T) {
 	}
 }
 
-func TestGroupAlbumsForArtist(t *testing.T) {
+func TestGroupAlbumsForArtistSplit(t *testing.T) {
 	idx := testIndex(t, []db.TrackRow{
 		{ID: 1, Title: "One", Artist: "Alpha", Album: "First", Embedding: vec(1), Dim: 2},
 		{ID: 2, Title: "Two", Artist: "Alpha", Album: "Second", Embedding: vec(2), Dim: 2, ArtworkPath: "/a.png"},
@@ -144,34 +144,65 @@ func TestGroupAlbumsForArtist(t *testing.T) {
 		{ID: 5, Title: "Five", Artist: "Foxmelody", AlbumArtist: "Разные артисты", Album: "Compilation", Embedding: vec(5), Dim: 2},
 		{ID: 6, Title: "Six", Artist: "Jogger", AlbumArtist: "Разные артисты", Album: "Compilation", Path: "/music/Steam OST/Compilation/06.mp3", Embedding: vec(6), Dim: 2},
 	})
-	// Owner match, case-insensitive and trimmed. Grouping is by (owner, title)
-	// exactly as in GroupAlbums, so "Second" is one album per credit: Alpha
-	// sees Alpha/Second as its own one-track tile, not Beta's. Equal counts
-	// order alphabetically.
-	got := GroupAlbumsForArtist(idx, " alpha ")
-	if len(got) != 2 || got[0].Album != "First" || got[0].Tracks != 1 ||
-		got[1].Album != "Second" || got[1].Tracks != 1 || !got[1].HasArtwork {
-		t.Fatalf("alpha = %+v, want First(1 track)+Second(1 track, artwork)", got)
+	// The album credit decides the «Альбомы» shelf: Alpha owns First and his
+	// Second (grouping is by (owner, title) exactly as in GroupAlbums, so
+	// "Second" is one album per credit: Alpha's tile carries his track only),
+	// case-insensitively and trimmed. Equal counts order alphabetically.
+	owned, collections := GroupAlbumsForArtistSplit(idx, " alpha ")
+	if len(owned) != 2 || owned[0].Album != "First" || owned[0].Tracks != 1 ||
+		owned[1].Album != "Second" || owned[1].Tracks != 1 || !owned[1].HasArtwork {
+		t.Fatalf("alpha owned = %+v, want First(1 track)+Second(1 track, artwork)", owned)
 	}
-	// A collaboration album belongs to every stored segment, under its owner.
-	got = GroupAlbumsForArtist(idx, "Сплин")
-	if len(got) != 1 || got[0].Album != "Fellini" || got[0].Artist != "Thomas" {
-		t.Fatalf("Сплин = %+v, want the Thomas-owned Fellini", got)
+	if len(collections) != 0 {
+		t.Fatalf("alpha collections = %+v, want none", collections)
 	}
-	// A compilation is one album of its album credit, game flag included.
-	got = GroupAlbumsForArtist(idx, "разные артисты")
-	if len(got) != 1 || got[0].Album != "Compilation" || got[0].Tracks != 2 || !got[0].Game {
-		t.Fatalf("compilation = %+v, want one 2-track game album", got)
+	// A collaboration album without an album_artist tag belongs to its owner
+	// only; every other credited segment appears on the «Сборники» shelf.
+	owned, collections = GroupAlbumsForArtistSplit(idx, "Thomas")
+	if len(owned) != 1 || owned[0].Album != "Fellini" || owned[0].Artist != "Thomas" {
+		t.Fatalf("Thomas owned = %+v, want the Fellini album", owned)
 	}
-	// A track credit also matches when no segments were stored.
-	if len(GroupAlbumsForArtist(idx, "Foxmelody")) != 1 {
-		t.Fatal("Foxmelody should see the compilation through its track credit")
+	if len(collections) != 0 {
+		t.Fatalf("Thomas collections = %+v, want none", collections)
 	}
-	if len(GroupAlbumsForArtist(idx, "Nobody")) != 0 {
-		t.Fatal("unknown artist should list no albums")
+	owned, collections = GroupAlbumsForArtistSplit(idx, "Сплин")
+	if len(owned) != 0 {
+		t.Fatalf("Сплин owned = %+v, want none (Fellini is Thomas's album)", owned)
 	}
-	if len(GroupAlbumsForArtist(idx, "  ")) != 0 {
-		t.Fatal("empty artist should list no albums")
+	if len(collections) != 1 || collections[0].Album != "Fellini" || collections[0].Artist != "Thomas" {
+		t.Fatalf("Сплин collections = %+v, want the Thomas-owned Fellini", collections)
+	}
+	// A compilation is one album of its album credit: the credit owns it,
+	// every track artist only appears on it — even for a single track.
+	owned, collections = GroupAlbumsForArtistSplit(idx, "разные артисты")
+	if len(owned) != 1 || owned[0].Album != "Compilation" || owned[0].Tracks != 2 || !owned[0].Game {
+		t.Fatalf("compilation owned = %+v, want one 2-track game album", owned)
+	}
+	if len(collections) != 0 {
+		t.Fatalf("compilation collections = %+v, want none", collections)
+	}
+	for _, artist := range []string{"Foxmelody", "Jogger"} {
+		owned, collections = GroupAlbumsForArtistSplit(idx, artist)
+		if len(owned) != 0 || len(collections) != 1 || collections[0].Album != "Compilation" {
+			t.Fatalf("%s = owned %+v collections %+v, want the compilation as a collection", artist, owned, collections)
+		}
+	}
+	// Beta owns his own credit of "Second" (without an album_artist tag the
+	// album credit falls back to the primary artist); grouping is by
+	// (owner, title), so his track sits in his own tile and nothing about
+	// "Second" lands on Beta's collections shelf.
+	owned, collections = GroupAlbumsForArtistSplit(idx, "beta")
+	if len(owned) != 1 || owned[0].Album != "Second" || owned[0].Artist != "Beta" {
+		t.Fatalf("beta owned = %+v, want the Beta-owned Second", owned)
+	}
+	if len(collections) != 0 {
+		t.Fatalf("beta collections = %+v, want none", collections)
+	}
+	if owned, collections = GroupAlbumsForArtistSplit(idx, "Nobody"); len(owned) != 0 || len(collections) != 0 {
+		t.Fatalf("unknown artist = %+v/%+v, want nothing", owned, collections)
+	}
+	if owned, collections = GroupAlbumsForArtistSplit(idx, "  "); len(owned) != 0 || len(collections) != 0 {
+		t.Fatalf("empty artist = %+v/%+v, want nothing", owned, collections)
 	}
 }
 
