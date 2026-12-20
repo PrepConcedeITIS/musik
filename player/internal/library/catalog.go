@@ -2,6 +2,7 @@ package library
 
 import (
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -42,6 +43,54 @@ func IsGameSoundtrackPath(path string) bool {
 	return false
 }
 
+// creditSepRe mirrors the scanner's _SEP_RE (src/musik/scanner/collaborators.py):
+// only explicit separators split a credit — a slash or semicolon between
+// names, or a feat./ft. marker with surrounding spaces. "&" and the Russian
+// "и" are deliberately NOT separators: they belong to many band names
+// ("Simon & Garfunkel", "Король и Шут").
+var creditSepRe = regexp.MustCompile(`(?i)\s*[/;]\s*|\s+(?:feat\.?|ft\.?)\s+`)
+
+// splitCredit splits a raw artist credit into names the way the scanner's
+// split_collaborators does. The scan stores that split in artist_segments and
+// the read path trusts the stored segments, but older rows and imports may
+// carry none — for those the separator rule is the fallback instead of
+// substring guessing. A label without an explicit separator stays whole.
+func splitCredit(credit string) []string {
+	whole := strings.TrimSpace(credit)
+	if whole == "" {
+		return nil
+	}
+	parts := creditSepRe.Split(whole, -1)
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key := strings.ToLower(part)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, part)
+	}
+	if len(out) < 2 {
+		return []string{whole}
+	}
+	return out
+}
+
+// creditContains reports whether want names any of the given credit names.
+func creditContains(names []string, want string) bool {
+	for _, name := range names {
+		if strings.EqualFold(name, want) {
+			return true
+		}
+	}
+	return false
+}
+
 func MatchArtistAlbum(gotArtist string, gotSegments []string, gotAlbumArtist, gotAlbum, wantArtist, wantAlbum string) bool {
 	if wantArtist != "" {
 		want := strings.TrimSpace(wantArtist)
@@ -57,6 +106,12 @@ func MatchArtistAlbum(gotArtist string, gotSegments []string, gotAlbumArtist, go
 					break
 				}
 			}
+		}
+		if !matched && len(gotSegments) == 0 {
+			// No stored split: apply the scanner's separator rule to the raw
+			// credit (the same fallback the clients do), so "A; B" answers to
+			// "B" as well as to the whole label.
+			matched = creditContains(splitCredit(gotArtist), want)
 		}
 		if !matched {
 			return false
@@ -160,8 +215,10 @@ func GroupAlbums(idx *index.Index) []AlbumGroup {
 //
 //   - owned: albums whose album credit is the artist — the album_artist tag
 //     when the tags carry one, else the album's primary artist (the same
-//     AlbumOwner rule the album tiles are grouped by). These are the artist's
-//     own albums, the «Альбомы» shelf;
+//     AlbumOwner rule the album tiles are grouped by). A credit that names
+//     several artists (a multi-name tag, or a raw label the scan never split
+//     into segments) owns the album for every name it carries. These are the
+//     artist's own albums, the «Альбомы» shelf;
 //   - collections: albums the artist is not the album credit of but appears
 //     on at least one track of — compilations, guest credits and
 //     collaboration segments. These are the «Сборники» shelf.
@@ -213,7 +270,7 @@ func GroupAlbumsForArtistSplit(idx *index.Index, artist string) (owned, collecti
 	ownedOut := make([]AlbumGroup, 0, len(by))
 	collOut := make([]AlbumGroup, 0, len(by))
 	for _, g := range by {
-		if strings.EqualFold(g.group.Artist, want) {
+		if creditContains(splitCredit(g.group.Artist), want) {
 			ownedOut = append(ownedOut, g.group)
 		} else if g.featured {
 			collOut = append(collOut, g.group)

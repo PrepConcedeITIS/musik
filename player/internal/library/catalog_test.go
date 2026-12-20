@@ -59,6 +59,24 @@ func TestMatchArtistAlbum(t *testing.T) {
 	if !MatchArtistAlbum("Король и Шут", []string{"Король и Шут"}, "", "Ангел-Демон", "Король и Шут", "") {
 		t.Fatal("band name should match as a whole")
 	}
+	// Rows without a stored split fall back to the scanner's separator rule:
+	// "A; B" answers to "B" as well as to the whole label…
+	if !MatchArtistAlbum("PHARAOH; Destroy Lonely", nil, "", "", "Destroy Lonely", "") {
+		t.Fatal("unsplit multi-name credit should match its second name")
+	}
+	if !MatchArtistAlbum("PHARAOH; Destroy Lonely", nil, "", "", "PHARAOH", "") {
+		t.Fatal("unsplit multi-name credit should match its first name")
+	}
+	if MatchArtistAlbum("PHARAOH; Destroy Lonely", nil, "", "", "Lonely", "") {
+		t.Fatal("matching stays on whole names, not substrings")
+	}
+	// …but "&" and «и» never split, and a stored split wins over guessing.
+	if MatchArtistAlbum("Simon & Garfunkel", nil, "", "", "Simon", "") {
+		t.Fatal("& is not a separator")
+	}
+	if MatchArtistAlbum("A/Гамма", []string{"A"}, "", "", "Гамма", "") {
+		t.Fatal("a stored split should not be re-guessed from the raw label")
+	}
 }
 
 func TestGroupArtistsAndAlbums(t *testing.T) {
@@ -143,6 +161,11 @@ func TestGroupAlbumsForArtistSplit(t *testing.T) {
 		{ID: 4, Title: "Four", Artist: "Thomas/Сплин", ArtistSegments: []string{"Thomas", "Сплин"}, Album: "Fellini", Embedding: vec(4), Dim: 2},
 		{ID: 5, Title: "Five", Artist: "Foxmelody", AlbumArtist: "Разные артисты", Album: "Compilation", Embedding: vec(5), Dim: 2},
 		{ID: 6, Title: "Six", Artist: "Jogger", AlbumArtist: "Разные артисты", Album: "Compilation", Path: "/music/Steam OST/Compilation/06.mp3", Embedding: vec(6), Dim: 2},
+		// A multi-name credit the scan never split (no artist_segments): the
+		// separator rule makes every name it carries an album artist.
+		{ID: 7, Title: "Seven", Artist: "PHARAOH; Destroy Lonely", Album: "Коллекция", Embedding: vec(7), Dim: 2},
+		// A multi-name album tag owns the album for every name it carries.
+		{ID: 8, Title: "Eight", Artist: "Composer", AlbumArtist: "VA; Crew", Album: "Crew OST", Embedding: vec(8), Dim: 2},
 	})
 	// The album credit decides the «Альбомы» shelf: Alpha owns First and his
 	// Second (grouping is by (owner, title) exactly as in GroupAlbums, so
@@ -197,6 +220,24 @@ func TestGroupAlbumsForArtistSplit(t *testing.T) {
 	}
 	if len(collections) != 0 {
 		t.Fatalf("beta collections = %+v, want none", collections)
+	}
+	// Unsplit multi-name credit: both names own the album.
+	owned, collections = GroupAlbumsForArtistSplit(idx, "PHARAOH")
+	if len(owned) != 1 || owned[0].Album != "Коллекция" || len(collections) != 0 {
+		t.Fatalf("PHARAOH = owned %+v collections %+v, want Коллекция owned", owned, collections)
+	}
+	owned, collections = GroupAlbumsForArtistSplit(idx, "destroy lonely")
+	if len(owned) != 1 || owned[0].Album != "Коллекция" || len(collections) != 0 {
+		t.Fatalf("Destroy Lonely = owned %+v collections %+v, want Коллекция owned", owned, collections)
+	}
+	// A multi-name album tag: every name owns; the track artist only appears.
+	owned, collections = GroupAlbumsForArtistSplit(idx, "VA")
+	if len(owned) != 1 || owned[0].Album != "Crew OST" || len(collections) != 0 {
+		t.Fatalf("VA = owned %+v collections %+v, want Crew OST owned", owned, collections)
+	}
+	owned, collections = GroupAlbumsForArtistSplit(idx, "Composer")
+	if len(owned) != 0 || len(collections) != 1 || collections[0].Album != "Crew OST" {
+		t.Fatalf("Composer = owned %+v collections %+v, want Crew OST as a collection", owned, collections)
 	}
 	if owned, collections = GroupAlbumsForArtistSplit(idx, "Nobody"); len(owned) != 0 || len(collections) != 0 {
 		t.Fatalf("unknown artist = %+v/%+v, want nothing", owned, collections)

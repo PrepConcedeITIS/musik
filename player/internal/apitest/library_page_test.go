@@ -411,7 +411,7 @@ func TestCatalogGroupsPaging(t *testing.T) {
 func TestAlbumsArtistFilter(t *testing.T) {
 	server := openTestServer(t)
 	dir := t.TempDir()
-	rows := make([]db.TrackRow, 0, 6)
+	rows := make([]db.TrackRow, 0, 7)
 	for _, row := range []db.TrackRow{
 		{ID: 1, Title: "One", Artist: "Alpha", Album: "First", Duration: 180},
 		{ID: 2, Title: "Two", Artist: "Alpha", Album: "Second", Duration: 180},
@@ -419,6 +419,9 @@ func TestAlbumsArtistFilter(t *testing.T) {
 		{ID: 4, Path: filepath.Join(dir, "4.flac"), Title: "Four", Artist: "Alpha/Гамма", ArtistSegments: []string{"Alpha", "Гамма"}, Album: "Collab", Duration: 180},
 		{ID: 5, Path: filepath.Join(dir, "Steam OST", "Game", "05.flac"), Title: "Five", Artist: "Composer", AlbumArtist: "Разные артисты", Album: "Game OST", Duration: 180},
 		{ID: 6, Path: filepath.Join(dir, "6.flac"), Title: "Six", Artist: "Alpha feat. Guest", ArtistSegments: []string{"Alpha", "Guest"}, Album: "Feat", Duration: 180},
+		// No stored segments: the multi-name credit falls back to the
+		// scanner's separator rule when matched.
+		{ID: 7, Path: filepath.Join(dir, "7.flac"), Title: "Seven", Artist: "PHARAOH; Destroy Lonely", Album: "Коллекция", Duration: 180},
 	} {
 		row.Embedding = index.Float32Bytes([]float32{1, float32(row.ID)})
 		row.Dim = 2
@@ -507,6 +510,17 @@ func TestAlbumsArtistFilter(t *testing.T) {
 	}
 	if albums, total = get("Guest", "collections"); total != 1 || len(albums) != 1 || albums[0].Album != "Feat" || albums[0].Artist != "Alpha" {
 		t.Fatalf("artist=Guest&kind=collections = total %d %+v, want Alpha's Feat", total, albums)
+	}
+	// A multi-name credit without stored segments owns the album for every
+	// name it carries.
+	if albums, total = get("PHARAOH", ""); total != 1 || len(albums) != 1 || albums[0].Album != "Коллекция" {
+		t.Fatalf("artist=PHARAOH = total %d %v, want Коллекция", total, titles(albums))
+	}
+	if _, total = get("PHARAOH", "collections"); total != 0 {
+		t.Fatalf("artist=PHARAOH&kind=collections total = %d, want 0", total)
+	}
+	if albums, total = get("Destroy Lonely", ""); total != 1 || len(albums) != 1 || albums[0].Album != "Коллекция" {
+		t.Fatalf("artist=Destroy Lonely = total %d %v, want Коллекция", total, titles(albums))
 	}
 	if _, total = get("Nobody", ""); total != 0 {
 		t.Fatalf("unknown artist total = %d, want 0", total)
