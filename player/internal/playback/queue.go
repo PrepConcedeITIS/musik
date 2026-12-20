@@ -318,6 +318,7 @@ func (e *Engine) dropBlockedRadioLocked(sess *Session, eval *rules.Evaluator) {
 	sess.Current = next.TrackID
 	sess.CurrentItem = next
 	e.ExcludeTrack(sess, next.TrackID)
+	e.recordPlay(sess, next.TrackID)
 	e.createCurrentImpression(sess, "block", "block")
 	e.persistLocked(sess)
 	e.warm(sess)
@@ -360,6 +361,7 @@ func (e *Engine) dropBlockedFixedLocked(sess *Session, eval *rules.Evaluator) {
 		sess.CurrentItem = queue.Item{}
 	}
 	sess.DailyPos = pos
+	e.recordPlay(sess, sess.Current)
 	e.RebuildFixedQueue(sess)
 }
 
@@ -398,6 +400,10 @@ func (e *Engine) RefreshQueue(sess *Session, currentID int64, reason string) {
 		Transitions: e.transitionsFrom(currentID),
 		Profile:     queue.TransitionProfile(sess.TransitionProfile),
 		Size:        size, Model: &model,
+		// Keep the radio from looping one artist: the consecutive plays
+		// before the current track bound what the new queue may add.
+		ArtistStreak:     e.repeatStreaks(sess, currentID),
+		RepeatFreeArtist: anchorFreeArtist(sess.Anchor),
 		Negative: func(vector []float32) float64 {
 			return e.TasteState.NegativePenalty(vector, &sess.TasteState)
 		},
@@ -533,6 +539,7 @@ func (e *Engine) Advance(sess *Session) int64 {
 			sess.Current = nextID
 			sess.CurrentItem = queue.Item{}
 			e.ExcludeTrack(sess, nextID)
+			e.recordPlay(sess, nextID)
 			e.RebuildFixedQueue(sess)
 			sess.UpdatedAt = time.Now()
 			e.persistLocked(sess)
@@ -568,6 +575,7 @@ func (e *Engine) Advance(sess *Session) int64 {
 	if nextID != 0 {
 		sess.Current = nextID
 		e.ExcludeTrack(sess, nextID)
+		e.recordPlay(sess, nextID)
 		if sess.CurrentItem.TrackID != nextID {
 			e.createCurrentImpression(sess, "refill", "refill")
 		}
