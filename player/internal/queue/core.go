@@ -120,9 +120,11 @@ func (b *Builder) BuildCore(opts CoreOpts) []Item {
 	}
 
 	quotas := coreQuotas(opts)
+	// One track per credited artist per queue: an artist never repeats in the
+	// upcoming radio. The station anchor is exempt (see SelectOpts).
 	selectOpts := SelectOpts{
 		Size: opts.Size, Quotas: quotas,
-		MMRLambda: ActiveSpec.MMRLambda, ArtistLimit: 2, Idx: b.Idx, CurrentID: opts.CurrentID,
+		MMRLambda: ActiveSpec.MMRLambda, ArtistLimit: 1, Idx: b.Idx, CurrentID: opts.CurrentID,
 		ArtistStreak: opts.ArtistStreak, RepeatFreeArtist: opts.RepeatFreeArtist,
 	}
 	selected := Select(scored, selectOpts)

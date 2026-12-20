@@ -2,6 +2,7 @@ package queue
 
 import (
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/torwin-job/musik/player/internal/index"
@@ -12,6 +13,11 @@ type Quota struct {
 	Min int
 	Max int
 }
+
+// artistLimitAnchor is the per-queue allowance a station anchor keeps:
+// ordinary radio plays each credited artist at most once per queue, but an
+// artist station exists to play its anchor, so it stays dense.
+const artistLimitAnchor = 2
 
 // RepeatKey is the artist identity the repeat caps count by: the library's
 // primary credit name, so "Near" and "Near feat. Guest" are one artist.
@@ -34,18 +40,22 @@ type ScoredCandidate struct {
 }
 
 type SelectOpts struct {
-	Size        int
-	Quotas      map[string]Quota
-	MMRLambda   float64
+	Size   int
+	Quotas map[string]Quota
+	// ArtistLimit caps how many tracks of one credited artist may join a
+	// queue, including the one the current track credits. Ordinary radio
+	// passes 1: an artist never repeats in the upcoming queue.
 	ArtistLimit int
+	MMRLambda   float64
 	Idx         *index.Index
 	CurrentID   int64
 	// ArtistStreak carries the consecutive plays of an artist right before
 	// the current track, so a streak survives queue rebuilds. Keys come from
 	// RepeatKey. The current track itself is counted by Select from CurrentID.
 	ArtistStreak map[string]int
-	// RepeatFreeArtist exempts a station anchor (RepeatKey) from the streak:
-	// an artist station exists to play its anchor right after it was heard.
+	// RepeatFreeArtist exempts a station anchor (RepeatKey) from the streak
+	// and from the one-track rule: an artist station exists to play its
+	// anchor right after it was heard.
 	RepeatFreeArtist string
 }
 
@@ -142,13 +152,16 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 		}
 		meta := opts.Idx.MetaAt(c.Row)
 		for _, key := range creditsOf(c.Row) {
-			// A station anchor keeps today's density: the per-queue cap
-			// still applies, only the streak memory is lifted.
 			streak := opts.ArtistStreak[key]
+			limit := opts.ArtistLimit
 			if key == opts.RepeatFreeArtist {
+				// A station anchor keeps today's density: no streak memory
+				// and the historical per-queue allowance instead of the
+				// one-track rule.
 				streak = 0
+				limit = artistLimitAnchor
 			}
-			if artistCount[key]+streak >= opts.ArtistLimit {
+			if artistCount[key]+streak >= limit {
 				return false
 			}
 		}
@@ -246,6 +259,47 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 			}
 			if !canTake(c) {
 				continue
+			}
+			selected = append(selected, c)
+			mark(c)
+		}
+	}
+	// A tiny library can hold fewer distinct artists than the queue size.
+	// Only when the caps left the queue completely empty do we relax them —
+	// clones and duplicate songs still stay out — instead of serving nothing.
+	// A merely short queue is fine: the next rebuild refills it. The `used`
+	// map cannot feed this pass: the MMR loop also marks candidates it
+	// rejected on the cap, so membership is derived from the selection.
+	if len(selected) == 0 {
+		chosen := map[int]bool{}
+		for _, c := range selected {
+			chosen[c.Row] = true
+		}
+		relaxed := make([]ScoredCandidate, 0, len(cands))
+		for _, c := range cands {
+			if chosen[c.Row] {
+				continue
+			}
+			if opts.Idx != nil {
+				meta := opts.Idx.MetaAt(c.Row)
+				if meta.FileMD5 != "" && usedMD5[meta.FileMD5] {
+					continue
+				}
+				if key := index.SongKey(meta.Artist, meta.Title); key != "" && usedSong[key] {
+					continue
+				}
+			}
+			relaxed = append(relaxed, c)
+		}
+		sort.Slice(relaxed, func(i, j int) bool {
+			if relaxed[i].Score == relaxed[j].Score {
+				return relaxed[i].TrackID < relaxed[j].TrackID
+			}
+			return relaxed[i].Score > relaxed[j].Score
+		})
+		for _, c := range relaxed {
+			if len(selected) >= opts.Size {
+				break
 			}
 			selected = append(selected, c)
 			mark(c)
