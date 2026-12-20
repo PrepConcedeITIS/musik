@@ -5,11 +5,19 @@ import (
 	"strings"
 
 	"github.com/torwin-job/musik/player/internal/index"
+	"github.com/torwin-job/musik/player/internal/library"
 )
 
 type Quota struct {
 	Min int
 	Max int
+}
+
+// RepeatKey is the artist identity the repeat caps count by: the library's
+// primary credit name, so "Near" and "Near feat. Guest" are one artist.
+// Empty when no credit is known.
+func RepeatKey(artist string, segments []string) string {
+	return library.PrimaryCreditName(artist, segments)
 }
 
 // DefaultQuotas and DiscoverQuotas are filled from ranker_spec.json.
@@ -32,6 +40,13 @@ type SelectOpts struct {
 	ArtistLimit int
 	Idx         *index.Index
 	CurrentID   int64
+	// ArtistStreak carries the consecutive plays of an artist right before
+	// the current track, so a streak survives queue rebuilds. Keys come from
+	// RepeatKey. The current track itself is counted by Select from CurrentID.
+	ArtistStreak map[string]int
+	// RepeatFreeArtist exempts a station anchor (RepeatKey) from the streak:
+	// an artist station exists to play its anchor right after it was heard.
+	RepeatFreeArtist string
 }
 
 func ScaleQuotas(size int, base map[string]Quota) map[string]Quota {
@@ -98,6 +113,11 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 			if key := index.SongKey(meta.Artist, meta.Title); key != "" {
 				usedSong[key] = true
 			}
+			// The track already playing counts toward its artist cap: the
+			// current artist plus the queue may not exceed the limit.
+			if key := RepeatKey(meta.Artist, meta.Artists); key != "" && key != opts.RepeatFreeArtist {
+				artistCount[key] = 1
+			}
 		}
 	}
 
@@ -106,8 +126,16 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 			return !used[c.Row]
 		}
 		meta := opts.Idx.MetaAt(c.Row)
-		if artistCount[strings.ToLower(meta.Artist)] >= opts.ArtistLimit {
-			return false
+		if key := RepeatKey(meta.Artist, meta.Artists); key != "" {
+			// A station anchor keeps today's density: the per-queue cap still
+			// applies, only the streak memory is lifted.
+			streak := opts.ArtistStreak[key]
+			if key == opts.RepeatFreeArtist {
+				streak = 0
+			}
+			if artistCount[key]+streak >= opts.ArtistLimit {
+				return false
+			}
 		}
 		if meta.FileMD5 != "" && usedMD5[meta.FileMD5] {
 			return false
@@ -123,7 +151,9 @@ func Select(cands []ScoredCandidate, opts SelectOpts) []ScoredCandidate {
 			return
 		}
 		meta := opts.Idx.MetaAt(c.Row)
-		artistCount[strings.ToLower(meta.Artist)]++
+		if key := RepeatKey(meta.Artist, meta.Artists); key != "" {
+			artistCount[key]++
+		}
 		if meta.FileMD5 != "" {
 			usedMD5[meta.FileMD5] = true
 		}

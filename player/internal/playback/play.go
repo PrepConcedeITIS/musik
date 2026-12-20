@@ -113,6 +113,7 @@ func (e *Engine) StartFixed(ids []int64, mode, name, kind string, startIndex int
 	sess.Current = ids[pos]
 	sess.CurrentItem = queue.Item{}
 	e.ExcludeTrack(sess, sess.Current)
+	e.recordPlay(sess, sess.Current)
 	e.RebuildFixedQueue(sess)
 	sess.Unlock()
 	e.flush()
@@ -140,6 +141,7 @@ func (e *Engine) Jump(sess *Session, index *int, trackID int64) error {
 		sess.Current = sess.DailyIDs[pos]
 		sess.CurrentItem = queue.Item{}
 		e.ExcludeTrack(sess, sess.Current)
+		e.recordPlay(sess, sess.Current)
 		e.RebuildFixedQueue(sess)
 		return nil
 	}
@@ -181,6 +183,7 @@ func (e *Engine) Jump(sess *Session, index *int, trackID int64) error {
 	sess.Current = item.TrackID
 	sess.CurrentItem = item
 	e.ExcludeTrack(sess, sess.Current)
+	e.recordPlay(sess, sess.Current)
 	if len(sess.Queue) < e.Cfg.QueueSize/2 {
 		e.RefreshQueue(sess, sess.Current, "jump")
 		return nil
@@ -236,6 +239,7 @@ func (e *Engine) Back(sess *Session) error {
 		}
 		sess.CurrentItem = queue.Item{}
 		e.ExcludeTrack(sess, sess.Current)
+		e.recordPlay(sess, sess.Current)
 		e.RebuildFixedQueue(sess)
 		e.createCurrentImpression(sess, "back", "back")
 		return nil
@@ -258,6 +262,7 @@ func (e *Engine) Back(sess *Session) error {
 	}
 	sess.Current = prev.TrackID
 	sess.CurrentItem = prev
+	e.recordPlay(sess, prev.TrackID)
 	e.createCurrentImpression(sess, "back", "back")
 	sess.UpdatedAt = time.Now()
 	e.persistLocked(sess)
@@ -316,6 +321,7 @@ func (e *Engine) Start(mode string, seed *int64, contextIDs []string, radio ...R
 	}
 	sess.Current = startID
 	sess.Prev = 0
+	e.recordPlay(sess, startID)
 	if mode == "radio" {
 		e.ExcludeTrack(sess, startID)
 	}

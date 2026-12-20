@@ -28,6 +28,10 @@ type Session struct {
 	// queue and is never dropped by queue rebuilds.
 	Manual  []queue.Item
 	Exclude map[int64]bool
+	// RecentPlays remembers the tracks that just became current (oldest
+	// first). The next radio build reads consecutive same-artist runs from
+	// its tail so a streak survives queue rebuilds.
+	RecentPlays []int64
 	// Allow, when non-nil, fences radio to these track ids for the life of the session.
 	Allow             map[int64]bool
 	Rated             map[int64]string // track_id → like|dislike
@@ -107,6 +111,7 @@ type persistedSessionTaste struct {
 	Anchor  RadioAnchor  `json:"radio_anchor,omitempty"`
 	Chapter TasteChapter `json:"taste_chapter,omitempty"`
 	Allow   []int64      `json:"radio_allow,omitempty"`
+	Recent  []int64      `json:"recent_plays,omitempty"`
 }
 
 func hydrate(row db.PlaySessionRow) *Session {
@@ -139,6 +144,7 @@ func hydrate(row db.PlaySessionRow) *Session {
 			sess.TasteState = stored.SessionState
 			sess.Anchor = stored.Anchor
 			sess.Chapter = stored.Chapter
+			sess.RecentPlays = trimRecentPlays(append([]int64(nil), stored.Recent...))
 			if len(stored.Allow) > 0 {
 				sess.Allow = map[int64]bool{}
 				for _, id := range stored.Allow {
@@ -206,11 +212,12 @@ func (e *Engine) persistLocked(sess *Session) {
 		allowIDs = append(allowIDs, id)
 	}
 	updatedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	recentPlays := append([]int64(nil), sess.RecentPlays...)
 	e.enqueue(func() {
 		qj, _ := json.Marshal(queueItems)
 		mj, _ := json.Marshal(manualItems)
 		cij, _ := json.Marshal(currentItem)
-		tsj, _ := json.Marshal(persistedSessionTaste{SessionState: tasteState, Anchor: anchor, Chapter: chapter, Allow: allowIDs})
+		tsj, _ := json.Marshal(persistedSessionTaste{SessionState: tasteState, Anchor: anchor, Chapter: chapter, Allow: allowIDs, Recent: recentPlays})
 		ej, _ := json.Marshal(exclude)
 		rj, _ := json.Marshal(rated)
 		dj, _ := json.Marshal(dailyIDs)

@@ -93,6 +93,7 @@ func (e *Engine) ApplyEvent(sess *Session, ev Event) EventResult {
 		}
 		sess.Current = ev.TrackID
 		e.ExcludeTrack(sess, ev.TrackID)
+		e.recordPlay(sess, ev.TrackID)
 		if lifecycle.LifecycleChanged {
 			e.Idx.BumpShownLocal(ev.TrackID)
 			_ = e.Store.BumpRecStats(ev.TrackID, 1, 0, 0)

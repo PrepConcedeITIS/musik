@@ -31,6 +31,11 @@ type CoreOpts struct {
 	Discover          bool
 	Allocation        *ExploreDecision
 	LearnedTransition *TransitionModel
+	// ArtistStreak carries the consecutive plays of one artist right before
+	// the current track (keys from RepeatKey); RepeatFreeArtist lifts the
+	// streak for a station anchor. See SelectOpts.
+	ArtistStreak     map[string]int
+	RepeatFreeArtist string
 }
 
 func (b *Builder) BuildCore(opts CoreOpts) []Item {
@@ -115,17 +120,16 @@ func (b *Builder) BuildCore(opts CoreOpts) []Item {
 	}
 
 	quotas := coreQuotas(opts)
-	selected := Select(scored, SelectOpts{
+	selectOpts := SelectOpts{
 		Size: opts.Size, Quotas: quotas,
 		MMRLambda: ActiveSpec.MMRLambda, ArtistLimit: 2, Idx: b.Idx, CurrentID: opts.CurrentID,
-	})
+		ArtistStreak: opts.ArtistStreak, RepeatFreeArtist: opts.RepeatFreeArtist,
+	}
+	selected := Select(scored, selectOpts)
 	seq := BeamSequence(b.Idx, opts.CurrentID, selected, opts.Size, 6, opts.Profile, opts.Transitions, 0.35, opts.LearnedTransition)
 	chosen := seq.Items
 	if len(chosen) == 0 {
-		chosen = Select(scored, SelectOpts{
-			Size: opts.Size, Quotas: quotas, MMRLambda: ActiveSpec.MMRLambda,
-			ArtistLimit: 2, Idx: b.Idx, CurrentID: opts.CurrentID,
-		})
+		chosen = Select(scored, selectOpts)
 	}
 
 	out := make([]Item, 0, len(chosen))

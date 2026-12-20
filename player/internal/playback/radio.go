@@ -6,6 +6,7 @@ import (
 
 	"github.com/torwin-job/musik/player/internal/index"
 	"github.com/torwin-job/musik/player/internal/library"
+	"github.com/torwin-job/musik/player/internal/queue"
 )
 
 // A forgotten station anchors on tracks this profile finished often and then left alone:
@@ -23,6 +24,86 @@ const (
 	ProximityNear  = "near"
 	ProximityClose = "close"
 )
+
+// recentPlaysKeep is how many recent plays a session remembers for the
+// repeat-streak rule. Two is all the cap needs; the margin keeps a streak
+// readable after the user jumps around.
+const recentPlaysKeep = 8
+
+// recordPlay remembers a track that just became current. Consecutive
+// duplicates are ignored so a track_start event after Advance does not
+// double-count.
+func (e *Engine) recordPlay(sess *Session, id int64) {
+	if sess == nil || id == 0 {
+		return
+	}
+	if n := len(sess.RecentPlays); n > 0 && sess.RecentPlays[n-1] == id {
+		return
+	}
+	sess.RecentPlays = append(sess.RecentPlays, id)
+	if len(sess.RecentPlays) > recentPlaysKeep {
+		sess.RecentPlays = trimRecentPlays(sess.RecentPlays)
+	}
+}
+
+func trimRecentPlays(plays []int64) []int64 {
+	if len(plays) <= recentPlaysKeep {
+		return plays
+	}
+	return append([]int64(nil), plays[len(plays)-recentPlaysKeep:]...)
+}
+
+// repeatStreaks counts how many tracks ran as one artist immediately before
+// the current one. The current track itself is counted by the queue Select
+// from CurrentID, so it is excluded here. Keys follow queue.RepeatKey.
+func (e *Engine) repeatStreaks(sess *Session, currentID int64) map[string]int {
+	streak := map[string]int{}
+	if sess == nil || e.Idx == nil {
+		return streak
+	}
+	plays := sess.RecentPlays
+	if len(plays) == 0 {
+		return streak
+	}
+	if plays[len(plays)-1] == currentID {
+		plays = plays[:len(plays)-1]
+	}
+	if len(plays) == 0 {
+		return streak
+	}
+	lastRow, ok := e.Idx.RowOf(plays[len(plays)-1])
+	if !ok {
+		return streak
+	}
+	last := e.Idx.MetaAt(lastRow)
+	key := queue.RepeatKey(last.Artist, last.Artists)
+	if key == "" {
+		return streak
+	}
+	run := 1
+	for i := len(plays) - 2; i >= 0; i-- {
+		row, ok := e.Idx.RowOf(plays[i])
+		if !ok {
+			break
+		}
+		m := e.Idx.MetaAt(row)
+		if queue.RepeatKey(m.Artist, m.Artists) != key {
+			break
+		}
+		run++
+	}
+	streak[key] = run
+	return streak
+}
+
+// anchorFreeArtist lifts the streak for a station's anchor artist: an artist
+// station exists to play its anchor right after it was heard.
+func anchorFreeArtist(anchor RadioAnchor) string {
+	if anchor.Kind != "artist" {
+		return ""
+	}
+	return queue.RepeatKey(anchor.Artist, nil)
+}
 
 const (
 	anchorWeightNear  = float32(0.5)
