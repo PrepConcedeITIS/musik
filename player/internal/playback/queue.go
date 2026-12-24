@@ -8,6 +8,7 @@ import (
 
 	"github.com/torwin-job/musik/player/internal/db"
 	"github.com/torwin-job/musik/player/internal/index"
+	"github.com/torwin-job/musik/player/internal/library"
 	"github.com/torwin-job/musik/player/internal/queue"
 	"github.com/torwin-job/musik/player/internal/rules"
 	"github.com/torwin-job/musik/player/internal/taste"
@@ -383,6 +384,30 @@ func (e *Engine) RefreshQueue(sess *Session, currentID int64, reason string) {
 	if size < 1 {
 		size = 6
 	}
+	// A top-up (a refill after a track played, or a jump that drained the
+	// queue) keeps the tracks that are already waiting and generates only the
+	// deficit, so a low queue never discards what is still coming. A full
+	// rebuild (start, tune, feedback, block) regenerates the whole queue.
+	preserve := (reason == "refill" || reason == "jump") && len(previous) > 0
+	exclude := sess.Exclude
+	buildSize := size
+	var queued []queue.Item
+	if preserve {
+		// The track that is playing is not "queued"; never keep it in place.
+		for _, item := range previous {
+			if item.TrackID != currentID {
+				queued = append(queued, item)
+			}
+		}
+		exclude = make(map[int64]bool, len(sess.Exclude)+len(queued))
+		for id := range sess.Exclude {
+			exclude[id] = true
+		}
+		for _, item := range queued {
+			exclude[item.TrackID] = true
+		}
+		buildSize = size - len(queued)
+	}
 	dp := db.DayPart(time.Now().Hour())
 	prefs := e.radioPrefs()
 	decision := queue.DecideExplore(queue.ExploreInput{
@@ -392,27 +417,54 @@ func (e *Engine) RefreshQueue(sess *Session, currentID int64, reason string) {
 	})
 	model := e.Ranker
 	tasteVec := e.tasteForQueue(sess)
-	built := e.Builder.BuildCore(queue.CoreOpts{
-		CurrentID: currentID, Taste: tasteVec,
-		Session: sess.TasteState.Positive.Vector, Daypart: e.daypartVector(dp),
-		Centroids: e.centroidsForQueue(sess, tasteVec), Contexts: e.contextBlends(sess.ActiveContextIDs),
-		Exclude: sess.Exclude, Allow: sess.Allow, Rules: e.sessionRules(sess),
-		Transitions: e.transitionsFrom(currentID),
-		Profile:     queue.TransitionProfile(sess.TransitionProfile),
-		Size:        size, Model: &model,
-		// Keep the radio from looping one artist: the consecutive plays
-		// before the current track bound what the new queue may add.
-		ArtistStreak:     e.repeatStreaks(sess, currentID),
-		RepeatFreeArtist: anchorFreeArtist(sess.Anchor),
-		Negative: func(vector []float32) float64 {
-			return e.TasteState.NegativePenalty(vector, &sess.TasteState)
-		},
-		DaypartName: dp, ContextIDs: sess.ActiveContextIDs,
-		Discover: e.Discovering(), Allocation: &decision,
-		LearnedTransition: e.learnedTransition(),
-	})
+	streak := e.repeatStreaks(sess, currentID)
+	if preserve {
+		// The fresh tail is appended behind the tracks already waiting, so it
+		// must not repeat one of their artists: otherwise the seam between the
+		// kept queue and the new tail would play the same artist twice in a row.
+		for _, item := range queued {
+			row, ok := e.Idx.RowOf(item.TrackID)
+			if !ok {
+				continue
+			}
+			m := e.Idx.MetaAt(row)
+			for _, key := range library.CreditNames(m.Artist, m.Artists) {
+				if streak[key] < 1 {
+					streak[key] = 1
+				}
+			}
+		}
+	}
+	var built []queue.Item
+	if buildSize > 0 {
+		built = e.Builder.BuildCore(queue.CoreOpts{
+			CurrentID: currentID, Taste: tasteVec,
+			Session: sess.TasteState.Positive.Vector, Daypart: e.daypartVector(dp),
+			Centroids: e.centroidsForQueue(sess, tasteVec), Contexts: e.contextBlends(sess.ActiveContextIDs),
+			Exclude: exclude, Allow: sess.Allow, Rules: e.sessionRules(sess),
+			Transitions: e.transitionsFrom(currentID),
+			Profile:     queue.TransitionProfile(sess.TransitionProfile),
+			Size:        buildSize, Model: &model,
+			// Keep the radio from looping one artist: the consecutive plays
+			// before the current track bound what the new queue may add.
+			ArtistStreak:     streak,
+			RepeatFreeArtist: anchorFreeArtist(sess.Anchor),
+			Negative: func(vector []float32) float64 {
+				return e.TasteState.NegativePenalty(vector, &sess.TasteState)
+			},
+			DaypartName: dp, ContextIDs: sess.ActiveContextIDs,
+			Discover: e.Discovering(), Allocation: &decision,
+			LearnedTransition: e.learnedTransition(),
+		})
+	}
 	if reason != "" && sess.Mode != "share" {
 		requestID := db.NewID()
+		// A top-up appends the fresh tail after the tracks already queued, so
+		// its impressions sit at an offset; a rebuild starts at position zero.
+		posOffset := 0
+		if preserve {
+			posOffset = len(queued)
+		}
 		previousByTrack := make(map[int64]queue.Item, len(previous))
 		for _, item := range previous {
 			if item.ImpressionID != "" {
@@ -435,7 +487,7 @@ func (e *Engine) RefreshQueue(sess *Session, currentID int64, reason string) {
 			item.RequestID = requestID
 			newImpressions = append(newImpressions, db.RecommendationImpression{
 				ImpressionID: item.ImpressionID, RequestID: requestID,
-				SessionID: sess.ID, TrackID: item.TrackID, Position: position,
+				SessionID: sess.ID, TrackID: item.TrackID, Position: posOffset + position,
 				Score: item.Score, CosineTaste: item.CosineTaste,
 				CosineCurrent: item.CosineCur, Explore: item.Explore,
 				NewBoost: item.NewBoost, Maturity: e.Maturity(), Mode: sess.Mode,
@@ -443,9 +495,13 @@ func (e *Engine) RefreshQueue(sess *Session, currentID int64, reason string) {
 			})
 		}
 		var superseded []string
-		for _, item := range previous {
-			if item.ImpressionID != "" && !kept[item.ImpressionID] {
-				superseded = append(superseded, item.ImpressionID)
+		if !preserve {
+			// A rebuild may displace a queued track; its impression is marked
+			// superseded. A top-up keeps every queued track, so nothing is.
+			for _, item := range previous {
+				if item.ImpressionID != "" && !kept[item.ImpressionID] {
+					superseded = append(superseded, item.ImpressionID)
+				}
 			}
 		}
 		policy, _ := json.Marshal(map[string]any{
@@ -466,6 +522,17 @@ func (e *Engine) RefreshQueue(sess *Session, currentID int64, reason string) {
 			PolicyJSON:     string(policy),
 		}, newImpressions, superseded)
 		_ = e.Store.AttachRequestContexts(requestID, sess.ActiveContextIDs)
+	}
+	if preserve && len(queued) > 0 {
+		// Keep the queued tail at the front and append the fresh recommendations
+		// behind it, capped at the configured queue size.
+		merged := make([]queue.Item, 0, len(queued)+len(built))
+		merged = append(merged, queued...)
+		merged = append(merged, built...)
+		if len(merged) > size {
+			merged = merged[:size]
+		}
+		built = merged
 	}
 	sess.Queue = built
 	sess.LastQueueAt = time.Now()
