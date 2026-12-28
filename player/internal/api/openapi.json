@@ -41,6 +41,54 @@
      }
     }
    },
+   "HistoryEvent": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "ts": {
+      "type": "string",
+      "description": "UTC instant, RFC3339Nano with Z suffix"
+     },
+     "track_id": {
+      "type": "integer"
+     },
+     "title": {
+      "type": "string"
+     },
+     "artist": {
+      "type": "string"
+     },
+     "album": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string",
+      "description": "track_start|track_end|skip|like|dislike (player) or start|finish|skip|like|dislike (CLI); progress heartbeats are excluded"
+     },
+     "source": {
+      "type": "string",
+      "nullable": true
+     },
+     "reason": {
+      "type": "string",
+      "nullable": true
+     },
+     "position_sec": {
+      "type": "number",
+      "nullable": true
+     },
+     "duration_sec": {
+      "type": "number",
+      "nullable": true
+     },
+     "listened_sec": {
+      "type": "number",
+      "nullable": true
+     }
+    }
+   },
    "Track": {
     "type": "object",
     "properties": {
@@ -2192,6 +2240,81 @@
            "type": "object"
           }
          }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/history": {
+   "get": {
+    "summary": "Listening history for a time range",
+    "description": "Clients compute the range for the calendar days they render in the device timezone and send UTC instants. The server filters listening_history (progress heartbeats excluded), joins current track identity and normalizes ts to RFC3339 UTC.",
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Inclusive start: RFC3339 (zone suffix optional, values without a zone are UTC), bare YYYY-MM-DDTHH:MM:SS or date-only YYYY-MM-DD. Default: to minus 7 days",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "Exclusive end, same formats. Default: now (UTC)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "Safety cap, 1..10000. Default 2000",
+      "schema": {
+       "type": "integer",
+       "maximum": 10000
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{from, to, truncated, events[]}, newest first",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "from": {
+           "type": "string"
+          },
+          "to": {
+           "type": "string"
+          },
+          "truncated": {
+           "type": "boolean"
+          },
+          "events": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/HistoryEvent"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_range (bad or reversed bounds) or invalid_limit",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         }
        }
       }

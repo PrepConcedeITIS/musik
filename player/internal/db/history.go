@@ -468,3 +468,77 @@ WHERE profile_id=? AND session_id=? AND outcome='pending' AND played_at IS NULL 
 		time.Now().UTC().Format(time.RFC3339Nano), s.ProfileID, sessionID)
 	return err
 }
+
+// HistoryEvent is one listening_history row joined with the track's current
+// identity. Ts is normalized to UTC RFC3339Nano on output, whatever text form
+// the row was stored in ("Z", "+00:00" or the legacy space-separated form).
+type HistoryEvent struct {
+	ID          int64    `json:"id"`
+	Ts          string   `json:"ts"`
+	TrackID     int64    `json:"track_id"`
+	Title       string   `json:"title"`
+	Artist      string   `json:"artist"`
+	Album       string   `json:"album"`
+	Action      string   `json:"action"`
+	Source      *string  `json:"source,omitempty"`
+	Reason      *string  `json:"reason,omitempty"`
+	PositionSec *float64 `json:"position_sec,omitempty"`
+	DurationSec *float64 `json:"duration_sec,omitempty"`
+	ListenedSec *float64 `json:"listened_sec,omitempty"`
+}
+
+// HistoryEvents returns listening events in the half-open range [from, to),
+// newest first, without 'progress' heartbeats. Clients compute the range for
+// the calendar days they render in the device timezone and send UTC instants;
+// the server only filters and normalizes. Bounds compare as stored text on the
+// second precision, which orders correctly against both "Z" and "+00:00"
+// suffixes (same convention as the metrics cutoffs). limit is a safety cap:
+// truncated reports that more rows exist beyond it.
+func (s *Store) HistoryEvents(from, to time.Time, limit int) ([]HistoryEvent, bool, error) {
+	if limit < 1 {
+		limit = 2000
+	}
+	rows, err := QueryAll(s.DB, func(rows *sql.Rows, ev *HistoryEvent) error {
+		var source, reason sql.NullString
+		var position, duration, listened sql.NullFloat64
+		if err := rows.Scan(&ev.ID, &ev.Ts, &ev.TrackID, &ev.Title, &ev.Artist, &ev.Album,
+			&ev.Action, &source, &reason, &position, &duration, &listened); err != nil {
+			return err
+		}
+		if source.Valid {
+			ev.Source = &source.String
+		}
+		if reason.Valid {
+			ev.Reason = &reason.String
+		}
+		if position.Valid {
+			ev.PositionSec = &position.Float64
+		}
+		if duration.Valid {
+			ev.DurationSec = &duration.Float64
+		}
+		if listened.Valid {
+			ev.ListenedSec = &listened.Float64
+		}
+		if at, ok := parseTimestamp(ev.Ts); ok {
+			ev.Ts = at.Format(time.RFC3339Nano)
+		}
+		return nil
+	}, `
+SELECT h.id, h.ts, h.track_id, COALESCE(t.title,''), COALESCE(t.artist,''), COALESCE(t.album,''),
+       h.action, h.source, h.reason, h.position_sec, h.duration_sec, h.listened_sec
+FROM listening_history h
+LEFT JOIN tracks t ON t.id = h.track_id
+WHERE h.profile_id = ? AND h.ts >= ? AND h.ts < ? AND h.action <> 'progress'
+ORDER BY h.ts DESC, h.id DESC
+LIMIT ?`, s.ProfileID,
+		from.UTC().Format("2006-01-02T15:04:05"), to.UTC().Format("2006-01-02T15:04:05"), limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(rows) > limit
+	if truncated {
+		rows = rows[:limit]
+	}
+	return rows, truncated, nil
+}

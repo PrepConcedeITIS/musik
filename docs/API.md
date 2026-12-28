@@ -251,6 +251,7 @@ JSON, кроме стрима, обложек, фото и `POST /api/library/up
 | GET | `/api/metrics/weekly` | семь дней. Поле `listening`: `listened_sec`, `plays`, `finishes`, `finish_rate`, `top_tracks`, `top_artists`. Экран профиля читает его. Рядом в том же ответе лежат служебные срезы исходов |
 | GET | `/api/metrics/listening` | `on_this_day` (тот же календарный день прошлых лет) и `year` (этот год: время, доля дослушиваний, топы) |
 | GET | `/api/metrics/recommendations` | 90 дней исходов, latency p50/p95/p99, последняя политика, недавние запросы, прогоны обучения, состояние explore. На экран недели не выводится |
+| GET | `/api/history` | История прослушивания за диапазон: `?from=`/`?to=` (RFC3339 в UTC или просто дата `YYYY-MM-DD`; по умолчанию последние 7 дней), `?limit=` (1–10000, по умолчанию 2000). Ответ `{from, to, truncated, events}`: события newest-first, без heartbeat-ов `progress`, с `ts`, нормализованным в RFC3339 UTC, и присоединёнными artist/title/album трека. Границы календарных дней клиент считает сам в часовом поясе устройства и шлёт как UTC-инстанты |
 
 Лимит одновременных слушателей шары — `MUSIK_SHARE_MAX_LISTENERS` (по умолчанию 4). Абсолютный URL берётся из `MUSIK_PUBLIC_BASE_URL`.
 

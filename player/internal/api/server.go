@@ -166,6 +166,7 @@ var apiRoutes = []routeDescriptor{
 	{"GET", "/api/metrics/weekly", scopeProfile, (*Server).handleWeeklyMetrics},
 	{"GET", "/api/metrics/listening", scopeProfile, (*Server).handleListeningMemory},
 	{"GET", "/api/metrics/recommendations", scopeProfile, (*Server).handleRecommendationMetrics},
+	{"GET", "/api/history", scopeProfile, (*Server).handleHistory},
 	{"GET", "/api/contexts", scopeProfile, (*Server).handleContextsList},
 	{"POST", "/api/contexts", scopeProfile, (*Server).handleContextsCreate},
 	{"GET", "/api/contexts/{id}", scopeProfile, (*Server).handleContextGet},

@@ -469,7 +469,7 @@ function setSeekPct(pct) {
   $("seek").style.setProperty("--seek-pct", `${Math.max(0, Math.min(100, pct))}%`);
 }
 
-const NAV_OF_VIEW = { home: "listen", library: "collection", map: "map", collections: "collection", profile: "me", upload: "me", player: "now" };
+const NAV_OF_VIEW = { home: "listen", library: "collection", map: "map", collections: "collection", profile: "me", history: "me", upload: "me", player: "now" };
 
 function setView(name, nav = NAV_OF_VIEW[name]) {
   document.body.dataset.nav = nav || "";
@@ -503,6 +503,7 @@ function setView(name, nav = NAV_OF_VIEW[name]) {
     loadContexts().catch(console.error);
     loadRules().catch(console.error);
   }
+  if (name === "history") loadHistory().catch(console.error);
   window.scrollTo({ top: 0, behavior: "smooth" });
   pushNavState();
 }
@@ -5933,6 +5934,254 @@ function renderMonitor(week, memory) {
       play.catch((e) => toast(e.message || String(e)));
     };
   });
+}
+
+// ---- Listening history (view-history) ----
+// A week of /api/history events split into 7 day sections, Monday→Sunday.
+// The server speaks UTC RFC3339; grouping into days and the HH:MM labels
+// below go through local Date getters only — never the UTC parts.
+const HISTORY_WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"];
+const HISTORY_START_ACTIONS = new Set(["track_start", "start"]);
+const HISTORY_END_ACTIONS = new Set(["track_end", "finish", "skip"]);
+const HISTORY_ICON_LIKE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
+const HISTORY_ICON_SKIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.2 5.2h2.2v13.6h-2.2zM6.8 5.5v13.6L15.6 12z"/></svg>';
+
+let historyWeekStart = null; // local Monday 00:00 of the shown week
+let historySelectedDay = null; // "YYYY-MM-DD" local key of the picked day
+let historyWired = false;
+let historyReqSeq = 0; // drops stale week responses
+let historyDayTracks = new Map(); // day key -> track ids of that day, chronological
+
+function historyDayKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// The date picker's "YYYY-MM-DD" is a LOCAL day, never UTC.
+function historyParseKey(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || "").trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  // Reject dates the calendar rolled over (e.g. February 30).
+  if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) return null;
+  return d;
+}
+
+function historyMondayOf(d) {
+  const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  return monday;
+}
+
+function historyTimeLabel(d) {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// Query bounds as UTC RFC3339 instants of the local week edges. The anchor is
+// local noon — adding whole days to it never crosses a DST shift — and the
+// edges themselves are local midnight: Monday inclusive, next Monday exclusive.
+function historyWeekBounds(start) {
+  const from = new Date(start.getFullYear(), start.getMonth(), start.getDate(), 12, 0, 0, 0);
+  const to = new Date(from);
+  to.setDate(to.getDate() + 7);
+  from.setHours(0, 0, 0, 0);
+  to.setHours(0, 0, 0, 0);
+  return { from: from.toISOString(), to: to.toISOString() };
+}
+
+function historyWeekLabel(start) {
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  const day = (d) => `${d.getDate()} ${monthName(d.getMonth() + 1)}`;
+  if (start.getFullYear() !== end.getFullYear()) {
+    return `${day(start)} ${start.getFullYear()} — ${day(end)} ${end.getFullYear()}`;
+  }
+  if (start.getMonth() === end.getMonth()) {
+    return `${start.getDate()}–${end.getDate()} ${monthName(start.getMonth() + 1)} ${start.getFullYear()}`;
+  }
+  return `${day(start)} — ${day(end)} ${end.getFullYear()}`;
+}
+
+function historyPlaysLabel(n) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} прослушивание`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} прослушивания`;
+  return `${n} прослушиваний`;
+}
+
+function historySyncDateInput() {
+  const input = $("history-date");
+  if (input && historySelectedDay) input.value = historySelectedDay;
+}
+
+function wireHistory() {
+  const box = $("history-days");
+  if (!box || historyWired) return;
+  historyWired = true;
+  $("history-prev").onclick = () => historyShiftWeek(-7);
+  $("history-next").onclick = () => historyShiftWeek(7);
+  $("history-today").onclick = () => historyPickDate(historyDayKey(new Date()));
+  $("history-date").onchange = () => historyPickDate($("history-date").value);
+  // One delegated listener for the whole week: rows are re-rendered inside.
+  box.addEventListener("click", (e) => {
+    const btn = e.target.closest(".history-track");
+    if (!btn) return;
+    const ids = historyDayTracks.get(btn.dataset.day) || [];
+    playMemoryList(ids.map((track_id) => ({ track_id })), Number(btn.dataset.track), "История")
+      .catch((err) => toast(err.message || String(err)));
+  });
+}
+
+async function loadHistory() {
+  if (!$("history-days")) return;
+  wireHistory();
+  if (!historyWeekStart) historyWeekStart = historyMondayOf(new Date());
+  if (!historySelectedDay) historySelectedDay = historyDayKey(new Date());
+  historySyncDateInput();
+  await refreshHistory();
+}
+
+async function refreshHistory() {
+  const box = $("history-days");
+  if (!box) return;
+  const seq = ++historyReqSeq;
+  const notice = $("history-truncated");
+  if (notice) notice.hidden = true;
+  box.innerHTML = '<p class="profile-empty">Загрузка…</p>';
+  const bounds = historyWeekBounds(historyWeekStart);
+  try {
+    const data = await api(`/api/history?from=${encodeURIComponent(bounds.from)}&to=${encodeURIComponent(bounds.to)}&limit=5000`);
+    if (seq !== historyReqSeq) return;
+    renderHistory(Array.isArray(data?.events) ? data.events : [], !!data?.truncated);
+  } catch (err) {
+    if (seq !== historyReqSeq) return;
+    box.innerHTML = `<p class="profile-empty">Не вышло загрузить историю: ${escapeHtml(err.message || String(err))}</p>`;
+  }
+}
+
+function historyShiftWeek(deltaDays) {
+  const base = historyWeekStart || historyMondayOf(new Date());
+  // The picked weekday follows the shift, so ‹/› walk the same weekday.
+  const picked = historyParseKey(historySelectedDay);
+  const index = picked ? (picked.getDay() + 6) % 7 : 0;
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays);
+  historyWeekStart = historyMondayOf(next);
+  historySelectedDay = historyDayKey(new Date(next.getFullYear(), next.getMonth(), next.getDate() + index));
+  historySyncDateInput();
+  return refreshHistory();
+}
+
+async function historyPickDate(value) {
+  const picked = historyParseKey(value);
+  if (!picked) return;
+  historySelectedDay = historyDayKey(picked);
+  historySyncDateInput();
+  const monday = historyMondayOf(picked);
+  if (!historyWeekStart || monday.getTime() !== historyWeekStart.getTime()) historyWeekStart = monday;
+  await refreshHistory();
+  historyHighlightSelected();
+}
+
+function historyHighlightSelected() {
+  const box = $("history-days");
+  if (!box || !historySelectedDay) return;
+  box.querySelectorAll(".history-day.is-selected").forEach((el) => el.classList.remove("is-selected"));
+  const el = box.querySelector(`.history-day[data-day="${historySelectedDay}"]`);
+  if (!el) return;
+  el.classList.add("is-selected");
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderHistory(events, truncated) {
+  const box = $("history-days");
+  if (!box) return;
+  const label = $("history-week-label");
+  if (label) label.textContent = historyWeekLabel(historyWeekStart);
+  const notice = $("history-truncated");
+  if (notice) {
+    notice.hidden = !truncated;
+    if (truncated) notice.textContent = "Показаны только последние события недели";
+  }
+
+  // The server sorts newest-first; the day lists read oldest-first.
+  const ordered = [...events].sort(
+    (a, b) => String(a.ts || "").localeCompare(String(b.ts || "")) || (Number(a.id) || 0) - (Number(b.id) || 0)
+  );
+  const days = new Map(); // day key -> { plays, sec, order, seen, rows, liked, skipped }
+  historyDayTracks = new Map();
+  for (const ev of ordered) {
+    const when = new Date(ev.ts);
+    if (!Number.isFinite(when.getTime())) continue;
+    const key = historyDayKey(when);
+    let day = days.get(key);
+    if (!day) {
+      day = { plays: 0, sec: 0, order: [], seen: new Set(), rows: [], liked: new Set(), skipped: new Set() };
+      days.set(key, day);
+    }
+    const action = String(ev.action || "");
+    if (HISTORY_START_ACTIONS.has(action)) day.plays += 1;
+    if (HISTORY_END_ACTIONS.has(action)) day.sec += Math.max(0, Number(ev.listened_sec) || 0);
+    const trackId = Number(ev.track_id);
+    if (Number.isFinite(trackId) && trackId > 0) {
+      // One row per listen: the same track played several times in a day stays
+      // several rows, each with its own local time.
+      if (HISTORY_START_ACTIONS.has(action)) {
+        day.rows.push({ track_id: trackId, time: historyTimeLabel(when), title: ev.title || "", artist: ev.artist || "" });
+        if (!day.seen.has(trackId)) {
+          day.seen.add(trackId);
+          day.order.push(trackId);
+        }
+      }
+      if (action === "like") day.liked.add(trackId);
+      if (action === "skip") day.skipped.add(trackId);
+    }
+  }
+
+  const today = historyDayKey(new Date());
+  const yesterdayDate = new Date();
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterday = historyDayKey(yesterdayDate);
+
+  const parts = [];
+  for (let i = 0; i < 7; i += 1) {
+    const date = new Date(historyWeekStart.getFullYear(), historyWeekStart.getMonth(), historyWeekStart.getDate() + i);
+    const key = historyDayKey(date);
+    const day = days.get(key);
+    historyDayTracks.set(key, day ? day.order : []);
+    const classes = ["history-day"];
+    if (key === today) classes.push("is-today");
+    if (key === historySelectedDay) classes.push("is-selected");
+    const chips = [];
+    if (key === today) chips.push('<span class="history-chip">Сегодня</span>');
+    if (key === yesterday) chips.push('<span class="history-chip">Вчера</span>');
+    let body;
+    if (day && day.rows.length) {
+      body = `<ul class="history-list">${day.rows.map((row) => {
+        const badges = [];
+        if (day.liked.has(row.track_id)) badges.push(`<span class="history-badge like" title="Любимое">${HISTORY_ICON_LIKE}</span>`);
+        if (day.skipped.has(row.track_id)) badges.push(`<span class="history-badge skip" title="Пропущено">${HISTORY_ICON_SKIP}</span>`);
+        return `<li class="history-row">
+          <span class="history-time">${row.time}</span>
+          <button type="button" class="history-track" data-day="${key}" data-track="${row.track_id}">${escapeHtml(memoryLabel(row))}</button>
+          ${badges.length ? `<span class="history-badges">${badges.join("")}</span>` : ""}
+        </li>`;
+      }).join("")}</ul>`;
+    } else if (key > today) {
+      body = ""; // a future day of the current week: the section stays empty
+    } else {
+      body = '<p class="history-empty">Нет прослушиваний</p>';
+    }
+    const stats = day && (day.plays > 0 || day.sec > 0)
+      ? `${historyPlaysLabel(day.plays)} · ${fmtListen(day.sec)}`
+      : "";
+    parts.push(`<section class="${classes.join(" ")}" data-day="${key}">
+      <header class="history-day-head">
+        <h2>${HISTORY_WEEKDAYS[i]}, ${date.getDate()} ${monthName(date.getMonth() + 1)}${chips.length ? " " + chips.join("") : ""}</h2>
+        ${stats ? `<p class="history-stats">${stats}</p>` : ""}
+      </header>
+      ${body}
+    </section>`);
+  }
+  box.innerHTML = parts.join("");
 }
 
 function paintRange(input) {

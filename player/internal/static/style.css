@@ -4251,3 +4251,120 @@ body[data-nav="map"] .mobile-nav {
 @media (pointer: coarse) {
   .art-modal-close { width: 44px; height: 44px; top: -20px; right: -8px; }
 }
+
+/* ---- Listening history (view-history) ----
+   A week split into 7 day sections. Everything is built from theme tokens,
+   so the three editions and the light scheme read it the same way. */
+.history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  margin: 0 0 1.1rem;
+}
+.history-controls .btn { min-width: 2.7rem; }
+.history-date {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  color: var(--muted);
+  font-size: .85rem;
+  white-space: nowrap;
+}
+.history-date input {
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  padding: .42rem .6rem;
+  font: inherit;
+}
+.history-week-label {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: .9rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.history-truncated {
+  margin: 0 0 .9rem;
+  padding: .55rem .8rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  font-size: .85rem;
+}
+.history-days { display: grid; gap: .8rem; }
+.history-days .profile-empty { margin: .3rem 0; color: var(--muted); }
+.history-day {
+  padding: .9rem 1.05rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  /* Clear the sticky top bar when the date picker scrolls a day into view. */
+  scroll-margin-top: max(5.2rem, env(safe-area-inset-top) + 4.6rem);
+}
+.history-day.is-today { border-color: var(--accent-line); }
+.history-day.is-selected { border-color: var(--accent); background: var(--surface-strong); }
+.history-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .15rem .8rem;
+  margin-bottom: .4rem;
+}
+.history-day-head h2 { margin: 0; font-size: 1.02rem; letter-spacing: -.01em; }
+.history-chip {
+  display: inline-block;
+  margin-left: .45rem;
+  padding: .1rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: .68rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.history-day.is-today .history-chip { color: var(--accent); border-color: var(--accent-line); }
+.history-stats {
+  margin: 0;
+  color: var(--muted);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+.history-list { list-style: none; margin: 0; padding: 0; }
+.history-row {
+  display: grid;
+  grid-template-columns: 3.1rem minmax(0, 1fr) auto;
+  gap: .55rem;
+  align-items: center;
+  padding: .42rem .1rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+.history-row:last-child { border-bottom: 0; padding-bottom: .1rem; }
+.history-time {
+  color: var(--muted);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+.history-track {
+  min-width: 0;
+  overflow: hidden;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.history-track:hover { color: var(--accent); }
+.history-badges { display: inline-flex; align-items: center; gap: .32rem; }
+.history-badge { display: inline-flex; color: var(--muted); }
+.history-badge svg { width: .95rem; height: .95rem; display: block; }
+.history-badge.like { color: var(--accent2); }
+.history-badge.skip { color: var(--accent); }
+.history-empty { margin: .15rem 0 0; color: var(--muted); font-size: .85rem; }

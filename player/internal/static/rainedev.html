@@ -34,7 +34,7 @@
   <title>musik · RaineDev</title>
   <link rel="stylesheet" href="/fonts.css?v=e54fa79d7a">
   <link rel="stylesheet" href="/themes/base.css">
-  <link rel="stylesheet" href="/style.css?v=libpage1">
+  <link rel="stylesheet" href="/style.css?v=history1">
   <script>try { var savedTheme=JSON.parse(localStorage.getItem("musik_theme")||"null"); if(savedTheme&&savedTheme.id&&savedTheme.id!=="ember"&&/^[a-z][a-z0-9-]{0,31}$/.test(savedTheme.id)) document.write('<link rel="stylesheet" href="/themes/'+savedTheme.id+'.css?v=retro5">'); } catch(e) {};</script>
   <link rel="stylesheet" href="/rainedev.css?v=rainedev5">
 </head>
@@ -59,6 +59,7 @@
         <button type="button" class="tab" data-view="library" data-nav="collection" data-lib-default="tracks" aria-label="Библиотека"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16M9 4v16M14 4v16M19 4l3 16"></path></svg><span>Библиотека</span></button>
         <button type="button" class="tab" data-view="library" data-nav="map" data-lib-default="map" aria-label="Карта"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="7" r="2"></circle><circle cx="18" cy="5" r="2"></circle><circle cx="14" cy="18" r="2"></circle><path d="m8 6.5 8-1M7 9l6 7"></path></svg><span>Карта</span></button>
         <button type="button" class="tab" data-view="collections" aria-label="Плейлисты"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 11h12M4 16h7M18 13v8m-4-4h8"></path></svg><span>Плейлисты</span></button>
+        <button type="button" class="tab" data-view="history" aria-label="История"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z"></path></svg><span>История</span></button>
         <button type="button" class="tab" data-view="player" aria-label="Сейчас играет"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13M9 8l12-2M9 18a3 3 0 1 1-3-3c1.7 0 3 1.3 3 3Zm12-2a3 3 0 1 1-3-3c1.7 0 3 1.3 3 3Z"></path></svg><span>Сейчас играет</span></button>
         <button type="button" class="tab" data-view="profile" aria-label="Профиль"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"></path></svg><span>Профиль</span></button>
         <button type="button" class="tab" data-view="upload" aria-label="Загрузка"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6"></path></svg><span>Загрузка</span></button>
@@ -572,6 +573,20 @@
         <div id="pl-detail" class="panel pl-detail" hidden></div>
       </section>
 
+      <section id="view-history" class="view">
+        <h1 class="page-title">История прослушивания</h1>
+        <p class="sub">Что и когда ты слушал. Дни и время — в твоём часовом поясе.</p>
+        <div class="history-controls">
+          <button type="button" class="btn" id="history-prev" aria-label="Предыдущая неделя">‹</button>
+          <label class="history-date">Дата <input type="date" id="history-date" /></label>
+          <button type="button" class="btn" id="history-next" aria-label="Следующая неделя">›</button>
+          <button type="button" class="btn quiet" id="history-today">Сегодня</button>
+          <span class="history-week-label" id="history-week-label"></span>
+        </div>
+        <p class="history-truncated" id="history-truncated" hidden></p>
+        <div id="history-days" class="history-days"><p class="profile-empty">Загрузка…</p></div>
+      </section>
+
       <section id="view-profile" class="view">
         <h1 class="page-title">Профиль</h1>
         <button type="button" class="tab rd-upload-link" data-view="upload" aria-label="Загрузка музыки">Загрузить музыку</button><p class="sub profile-intro">Вид, радио и настройки</p>
@@ -825,6 +840,7 @@
       <button type="button" class="tab" data-view="library" data-nav="collection" data-lib-default="tracks" aria-label="Библиотека"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16M9 4v16M14 4v16M19 4l3 16"></path></svg><span>Библиотека</span></button>
         <button type="button" class="tab" data-view="library" data-nav="map" data-lib-default="map" aria-label="Карта"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="7" r="2"></circle><circle cx="18" cy="5" r="2"></circle><circle cx="14" cy="18" r="2"></circle><path d="m8 6.5 8-1M7 9l6 7"></path></svg><span>Карта</span></button>
       <button type="button" class="tab" data-view="collections" aria-label="Плейлисты"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 11h12M4 16h7M18 13v8m-4-4h8"></path></svg><span>Плейлисты</span></button>
+      <button type="button" class="tab" data-view="history" aria-label="История"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z"></path></svg><span>История</span></button>
       <button type="button" class="tab" data-view="profile" aria-label="Профиль"><svg class="rd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"></path></svg><span>Профиль</span></button>
     </nav>
   </div>
@@ -857,6 +873,6 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <script src="/rainedev.js?v=rainedev3"></script>
-  <script src="/app.js?v=libpage1"></script>
+  <script src="/app.js?v=history1"></script>
 </body>
 </html>
