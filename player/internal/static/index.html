@@ -39,7 +39,7 @@
   <title>musik</title>
   <link rel="stylesheet" href="/fonts.css" />
   <link rel="stylesheet" href="/themes/base.css" />
-  <link rel="stylesheet" href="/style.css?v=history1" />
+  <link rel="stylesheet" href="/style.css?v=history2" />
   <script>
     (function () {
       try {
@@ -558,12 +558,18 @@
       <section id="view-history" class="view">
         <h1 class="page-title">История прослушивания</h1>
         <p class="sub">Что и когда ты слушал. Дни и время — в твоём часовом поясе.</p>
-        <div class="history-controls">
-          <button type="button" class="btn" id="history-prev" aria-label="Предыдущая неделя">‹</button>
-          <label class="history-date">Дата <input type="date" id="history-date" /></label>
-          <button type="button" class="btn" id="history-next" aria-label="Следующая неделя">›</button>
-          <button type="button" class="btn quiet" id="history-today">Сегодня</button>
-          <span class="history-week-label" id="history-week-label"></span>
+        <div class="history-tabs-bar">
+          <div class="history-tabs" role="tablist" aria-label="День истории">
+            <button type="button" class="history-tab" role="tab" data-offset="0" aria-selected="true">Сегодня</button>
+            <button type="button" class="history-tab" role="tab" data-offset="1" aria-selected="false">Вчера</button>
+            <button type="button" class="history-tab" role="tab" data-offset="2" aria-selected="false"></button>
+            <button type="button" class="history-tab" role="tab" data-offset="3" aria-selected="false"></button>
+            <button type="button" class="history-tab" role="tab" data-offset="4" aria-selected="false"></button>
+            <button type="button" class="history-tab" role="tab" data-offset="5" aria-selected="false"></button>
+            <button type="button" class="history-tab" role="tab" data-offset="6" aria-selected="false"></button>
+            <button type="button" class="history-tab history-tab-date" role="tab" id="history-date-tab" aria-selected="false" aria-label="Выбрать дату">Дата</button>
+          </div>
+          <input type="date" id="history-date" class="history-date-input" tabindex="-1" aria-hidden="true" />
         </div>
         <p class="history-truncated" id="history-truncated" hidden></p>
         <div id="history-days" class="history-days"><p class="profile-empty">Загрузка…</p></div>
@@ -855,6 +861,6 @@
     </div>
   </div>
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=history1"></script>
+  <script src="/app.js?v=history2"></script>
 </body>
 </html>
